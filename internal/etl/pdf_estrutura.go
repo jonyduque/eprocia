@@ -78,6 +78,10 @@ type metricasPagina struct {
 	// formsIgnorados vem da passada (zerado quando não houve passada); a
 	// linha de log é de quem chama.
 	formsIgnorados [numMotivosForm]int
+	// geo é a posição das linhas nativas, só com imagem útil e valida (a
+	// junção posicional, RBc); nil fora disso. Zera junto com as métricas
+	// quando o texto vem do GetTextByRow.
+	geo *geometriaNativa
 }
 
 // finita diz se nenhum dos números é NaN ou infinito.

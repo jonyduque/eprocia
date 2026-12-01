@@ -186,6 +186,9 @@ type trecho struct {
 	tamanho    float64
 	espacoTJ   bool // o TJ pede espaço antes deste trecho (regra a)
 	deForm     bool // mostrado dentro de um Form XObject
+	// horizontal: sem giro, espelho nem inclinação (tm × ctm diagonal e
+	// positiva); invisivel: modo de renderização 3 ou 7. Só a RBc os lê.
+	horizontal, invisivel bool
 }
 
 // Limites da interpretação de Form XObjects.
@@ -242,7 +245,8 @@ type passadaPagina struct {
 // depois, como num q … Q.
 type estadoForm struct {
 	ctm          matriz
-	pilhaCTM     []matriz
+	modoTexto    int             // operador Tr; 3 e 7 não pintam o texto
+	pilha        []estadoGrafico // q … Q
 	tm, tlm      matriz
 	fonte        *fonteTexto
 	tfs, leading float64
@@ -250,6 +254,12 @@ type estadoForm struct {
 	profundidade int    // 0 na página, 1 no Form chamado por ela...
 	recursos     pdf.Value
 	fontes       map[string]*fonteTexto // cache de fontes do escopo de recursos
+}
+
+// estadoGrafico é o que q salva e Q restaura.
+type estadoGrafico struct {
+	ctm       matriz
+	modoTexto int
 }
 
 // interpretador percorre os operadores da página e dos Forms que ela chama.
@@ -303,7 +313,10 @@ func (it *interpretador) mostrar(s string, espacoTJ bool) {
 	if texto == "" || (it.profundidade > 0 && it.emOC()) || len(it.trechos) >= trechosMaxPorPagina {
 		return
 	}
-	it.trechos = append(it.trechos, trecho{texto: texto, x: x, y: y, fimX: it.tm.vezes(it.ctm)[4], tamanho: tamanho, espacoTJ: espacoTJ, deForm: it.profundidade > 0})
+	horizontal := m[0] > 0 && m[3] > 0 && math.Abs(m[1]) <= 0.001*math.Abs(m[0]) && math.Abs(m[2]) <= 0.001*math.Abs(m[3])
+	invisivel := it.modoTexto == 3 || it.modoTexto == 7
+	it.trechos = append(it.trechos, trecho{texto: texto, x: x, y: y, fimX: it.tm.vezes(it.ctm)[4], tamanho: tamanho, espacoTJ: espacoTJ, deForm: it.profundidade > 0,
+		horizontal: horizontal, invisivel: invisivel})
 }
 
 // operador trata um operador do stream de conteúdo.
@@ -315,11 +328,17 @@ func (it *interpretador) operador(stk *pdf.Stack, op string) {
 	}
 	switch op {
 	case "q":
-		it.pilhaCTM = append(it.pilhaCTM, it.ctm)
+		it.pilha = append(it.pilha, estadoGrafico{it.ctm, it.modoTexto})
 	case "Q":
-		if len(it.pilhaCTM) > 0 {
-			it.ctm = it.pilhaCTM[len(it.pilhaCTM)-1]
-			it.pilhaCTM = it.pilhaCTM[:len(it.pilhaCTM)-1]
+		if len(it.pilha) > 0 {
+			e := it.pilha[len(it.pilha)-1]
+			it.ctm, it.modoTexto = e.ctm, e.modoTexto
+			it.pilha = it.pilha[:len(it.pilha)-1]
+		}
+	case "Tr":
+		// Só marca os trechos seguintes; não muda o texto nem as métricas.
+		if n == 1 && args[0].Kind() == pdf.Integer {
+			it.modoTexto = int(args[0].Int64())
 		}
 	case "cm":
 		if n == 6 {
@@ -524,7 +543,7 @@ func (it *interpretador) rodarForm(xo pdf.Value) {
 		it.recursos = r
 		it.fontes = map[string]*fonteTexto{}
 	}
-	it.pilhaCTM = nil
+	it.pilha = nil
 	it.marcado = nil
 	it.profundidade++
 	pdf.Interpret(xo, it.operador)
@@ -626,12 +645,17 @@ func extrairNativoContando(page pdf.Page) (string, metricasPagina, int, error) {
 		return "", metricasPagina{}, 0, err
 	}
 	m := p.metricas()
-	topo := math.Inf(1) // sem imagem útil ou sem página válida, nenhuma linha conta
-	if t, ok := topoImagens(p.imagens, p.mediaBox); ok && m.valida {
-		topo = t
+	t, ok := topoImagens(p.imagens, p.mediaBox)
+	if !ok || !m.valida {
+		// Sem imagem útil ou sem página válida, nenhuma linha conta e não
+		// há geometria.
+		texto, n := montarEContar(p.trechos, math.Inf(1))
+		m.linhasAcima = n
+		return texto, m, p.opsTexto, nil
 	}
-	texto, n := montarEContar(p.trechos, topo)
+	texto, n, linhas := montarComPosicao(p.trechos, t)
 	m.linhasAcima = n
+	m.geo = novaGeometria(page, p.mediaBox, linhas)
 	return texto, m, p.opsTexto, nil
 }
 
@@ -645,9 +669,24 @@ func montarLinhas(trechos []trecho) string {
 // montarEContar é montarLinhas que também conta, das linhas emitidas, as de
 // linha de base em y >= topo. Ordena trechos no lugar.
 func montarEContar(trechos []trecho, topo float64) (string, int) {
+	return montar(trechos, topo, nil)
+}
+
+// montarComPosicao é montarEContar que também devolve a posição de cada linha
+// emitida (as linhas em branco, que não são emitidas, também não entram).
+// Ordena trechos no lugar.
+func montarComPosicao(trechos []trecho, topo float64) (string, int, []linhaNativaPos) {
+	var linhas []linhaNativaPos
+	texto, n := montar(trechos, topo, &linhas)
+	return texto, n, linhas
+}
+
+// montar é montarEContar com a posição das linhas acrescentada a pos, quando
+// pos não é nil.
+func montar(trechos []trecho, topo float64, pos *[]linhaNativaPos) (string, int) {
 	var sb strings.Builder
 	n := 0
-	paraCadaLinha(trechos, func(y float64, linha string) {
+	paraCadaLinha(trechos, func(y float64, linha string, trs []trecho) {
 		if strings.TrimSpace(linha) == "" {
 			return
 		}
@@ -656,14 +695,24 @@ func montarEContar(trechos []trecho, topo float64) (string, int) {
 		if y >= topo {
 			n++
 		}
+		if pos == nil {
+			return
+		}
+		l := linhaNativaPos{texto: linha, x0: math.Inf(1), x1: math.Inf(-1), y: y, elegivel: true}
+		for _, tr := range trs {
+			l.x0, l.x1, l.tam = min(l.x0, tr.x), max(l.x1, tr.fimX), max(l.tam, tr.tamanho)
+			l.elegivel = l.elegivel && tr.horizontal && !tr.invisivel
+		}
+		*pos = append(*pos, l)
 	})
 	return sb.String(), n
 }
 
 // paraCadaLinha agrupa os trechos por Y, do maior para o menor, junta cada
 // linha em ordem de X e chama f com a linha de base (o Y do trecho mais alto
-// da linha) e o texto montado, vazio ou não. Ordena trechos no lugar.
-func paraCadaLinha(trechos []trecho, f func(y float64, linha string)) {
+// da linha), o texto montado, vazio ou não, e os trechos da linha em ordem de
+// X. Ordena trechos no lugar.
+func paraCadaLinha(trechos []trecho, f func(y float64, linha string, trechos []trecho)) {
 	sort.SliceStable(trechos, func(i, j int) bool { return trechos[i].y > trechos[j].y })
 
 	for ini := 0; ini < len(trechos); {
@@ -687,6 +736,6 @@ func paraCadaLinha(trechos []trecho, f func(y float64, linha string)) {
 			}
 			lb.WriteString(tr.texto)
 		}
-		f(y, lb.String())
+		f(y, lb.String(), linha)
 	}
 }
