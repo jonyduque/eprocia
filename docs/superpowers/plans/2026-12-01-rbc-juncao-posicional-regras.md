@@ -33,7 +33,7 @@ Rode na raiz da worktree, com a saída em arquivo na sua pasta do scratchpad (`s
 ## Dados
 
 - Todo dado de teste é sintético e fictício (`FULANO DE TAL`, `5000000-00.2026.8.26.0001`, perfil `C:\Users\fulano`). PDFs são montados no teste (`buildPDF`, `paginaComXObjects`, `scripts/bench/pdfgen`) ou vêm de `scripts/bench/fixtures/`.
-- ZIPs, PDFs e `.txt` reais de processo estão fora do seu alcance. **Nenhum implementador roda o medidor** (`internal/etl/rbc_medir_test.go`) em dado real nem define `EPROCIA_RBC_DIR`: isso é com a sessão principal. Você escreve o medidor e o testa com dados sintéticos.
+- ZIPs, PDFs e `.txt` reais de processo estão fora do seu alcance. **Nenhum implementador roda o medidor** (`internal/etl/rbc_medir_test.go`, que só compila com `-tags medir`) em dado real nem define `EPROCIA_RBC_DIR`: isso é com a sessão principal. Você escreve o medidor e o testa com dados sintéticos.
 - Nunca defina `EPROCIA_LOG` fora de um teste. Teste que troca `slog.Default()` guarda e restaura `slog.Default()`, `log.Writer()` e `log.Flags()` no `t.Cleanup` e não roda com `t.Parallel()`.
 
 ## Commit

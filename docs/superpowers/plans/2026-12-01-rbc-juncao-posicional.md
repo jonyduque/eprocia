@@ -4,7 +4,7 @@
 
 **Goal:** Nas páginas da junção (`motivoImagemDescoberta`), trocar o trecho do OCR que tem par em cada pedaço por a linha nativa da mesma posição, sem perder linha nem ficha nativa que a R100m preserva, e cair na R100m, byte a byte, sempre que faltar uma pré-condição.
 
-**Architecture:** `internal/ocr` ganha `RunOCRPaginasComCaixas`, que roda o tesseract uma vez por bloco com `.txt` e `.tsv` em arquivo e lê as caixas das palavras (`lerTSV`). `internal/etl` guarda a posição de cada linha nativa (`geometriaNativa`, em `metricasPagina.geo`), e `juntarPosicional` (`pdf_juncao_rbc.go`) confere as pré-condições, atribui as palavras do OCR às faixas das linhas nativas, pareia os pedaços (`pdf_juncao_pares.go`), troca os campos e passa o texto trocado pela R100m com a regra de 3.9.2 (`juntarComTrocadas`). O despacho só usa o caminho com tsv nos blocos que têm página da junção. Um medidor versionado (`rbc_medir_test.go`), ligado só por variável de ambiente, dá a linha de base e o aceite, que a sessão principal mede nos ZIPs reais.
+**Architecture:** `internal/ocr` ganha `RunOCRPaginasComCaixas`, que roda o tesseract uma vez por bloco com `.txt` e `.tsv` em arquivo e lê as caixas das palavras (`lerTSV`). `internal/etl` guarda a posição de cada linha nativa (`geometriaNativa`, em `metricasPagina.geo`), e `juntarPosicional` (`pdf_juncao_rbc.go`) confere as pré-condições, atribui as palavras do OCR às faixas das linhas nativas, pareia os pedaços (`pdf_juncao_pares.go`), troca os campos e passa o texto trocado pela R100m com a regra de 3.9.2 (`juntarComTrocadas`). O despacho só usa o caminho com tsv nos blocos que têm página da junção. Um medidor versionado (`rbc_medir_test.go`, com a tag `medir`; os auxiliares, sem tag, em `rbc_medir_aux_test.go`), ligado só pela tag e por variável de ambiente, dá a linha de base e o aceite, que a sessão principal mede nos ZIPs reais.
 
 **Tech Stack:** Go 1.27, `github.com/dslipak/pdf` v0.0.2, `golang.org/x/text/unicode/norm`, tesseract e Poppler embutidos.
 
@@ -34,12 +34,13 @@
 
 ## Divergências e escolhas do plano
 
-- **Medidor versionado.** A spec (8.1) previa `zz_rbc_medir_test.go` fora do git; o brief do plano (sessão principal, 2026-12-01) pede o medidor versionado, ligado só por variável de ambiente e com a saída fora do repositório. Ele fica em `internal/etl/rbc_medir_test.go` (sem o prefixo `zz_`, que as regras reservam a arquivos que não entram em commit). O arquivo não contém dado real; o cache com texto real vai para a pasta de saída, fora do repositório, e a sessão principal o apaga no fim (8.1).
+- **Medidor versionado.** A spec (8.1) previa `zz_rbc_medir_test.go` fora do git; o brief do plano (sessão principal, 2026-12-01) pede o medidor versionado, ligado só por variável de ambiente e com a saída fora do repositório. Ele fica em `internal/etl/rbc_medir_test.go` (sem o prefixo `zz_`, que as regras reservam a arquivos que não entram em commit), com `//go:build medir` só nesse arquivo; os auxiliares e os testes deles ficam em `rbc_medir_aux_test.go`, sem tag, para o gate compilá-los. A spec 8.1 foi atualizada no mesmo commit do plano. O arquivo não contém dado real; o cache com texto real vai para a pasta de saída, fora do repositório, e a sessão principal o apaga no fim (8.1).
 - **`juntarComTrocadas`** recebe também o vetor de presença da R100m e devolve a presença final: `juntarComTrocadas(ocrText, nativo string, linhasAcima int, trocada, presencaOriginal []bool) (string, []bool)`. A spec (5.3) lista quatro argumentos; o quinto é o vetor que 3.9.2 já manda calcular antes, e o retorno dá as linhas inseridas sem recalcular.
 - **A geometria viaja em `metricasPagina.geo`** (`*geometriaNativa`). Assim ela zera junto com as métricas quando o texto vem do `GetTextByRow` (`pdf_parser.go:621`) e chega a `analisarPagina` sem mudar a assinatura de `extrairNativoContando` e dos seus quatro chamadores.
-- **P2 (7.3)** é conferida pela união das linhas trocadas da página: os pedaços tirados (contagem no OCR menos o que a saída tem além das linhas trocadas e inseridas) precisam de par distinto nos pedaços dessas linhas, por busca exata (caminhos aumentantes, não força bruta, que é exponencial quando falha). Além disso, os pares que a RBc declara (`resultadoRBc.pares`) têm de ser exatamente os pedaços tirados, cada um servido pelo seu pedaço nativo segundo o oráculo. A ligação de cada campo à sua linha fica presa pelos casos 4, 8 e 15b e por `TestJuntarPosicional_ParesDoCampo`.
+- **P2 (7.3)** é conferida pela união das linhas trocadas da página: os pedaços tirados (contagem no OCR menos o que a saída tem além das linhas trocadas e inseridas) precisam de par distinto nos pedaços dessas linhas, por busca exata (caminhos aumentantes, não força bruta, que é exponencial quando falha). Além disso, os pares que a RBc declara (`resultadoRBc.pares`) têm de ser exatamente os pedaços tirados, cada um servido pelo seu pedaço nativo segundo o oráculo; cada par traz `linha`, que precisa estar entre as trocadas, e consome dos pedaços de `nat[linha]` (sem passar da contagem dessa linha). A ligação de cada campo à sua linha fica presa também pelos casos 4, 8 e 15b e por `TestJuntarPosicional_ParesDoCampo`.
 - **"tsv ilegível" e "sem caixas"** saem num contador só no medidor (`queda.sem_caixas`): `PaginaOCR` (5.1) não diz por que `Caixas` é nil, e o plano não acrescenta campo nem exportação só para isso.
 - **7.1.2 com duas páginas:** a fixture `escaneado.pdf` tem uma página; o bloco de duas usa um PDF gerado no teste com `scripts/bench/pdfgen` (duas `ScannedPage`).
+- **Gancho `aoRegistrarPagina`** (Task 9): uma variável de pacote, nil em produção, chamada por `registrarOCR` com a tarefa e o conteúdo final da página. Serve só ao medidor, para conferir que o conteúdo das páginas da junção que sai de `ProcessarEntrada` é o mesmo que ele calcula (correção R7 da revisão do plano). A spec não prevê o gancho; ele não muda log, mapa da página nem saída.
 - **`executarOCRComCaixas` nil desliga a RBc.** O `TestMain` de `internal/etl` o deixa nil, para os testes de pipeline que trocam `executarOCRPaginas` por falsos continuarem sem tesseract; o medidor usa nil para medir "sem a RBc".
 
 ## Ordem e dependências
@@ -127,48 +128,54 @@ git commit -F <mensagem>   # refactor(etl): presença da R100m num auxiliar
 Spec: 8.1 e 8.2, na parte que o código atual já mede. A Task 10 completa o medidor com a RBc.
 
 **Files:**
-- Create: `internal/etl/rbc_medir_test.go`
+- Create: `internal/etl/rbc_medir_test.go` (só `TestMedirRBc`, com `//go:build medir`)
+- Create: `internal/etl/rbc_medir_aux_test.go` (os auxiliares e os testes deles, sem tag, para o gate compilá-los e rodá-los)
 
 **Interfaces:**
-- Produces (todos em `rbc_medir_test.go`, pacote `etl`):
-  - `func TestMedirRBc(t *testing.T)`: `t.Skip` com `-short` e quando `EPROCIA_RBC_DIR` está vazia. Nunca roda no gate.
-  - `func pastaSaidaMedidor(raizRepo, pedida string) (string, error)`: `pedida` vem de `EPROCIA_RBC_SAIDA`; vazia vira `filepath.Join(os.TempDir(), "eprocia-rbc-medicao")`. Erro quando o caminho absoluto fica dentro de `raizRepo` (compare com `filepath.Rel` sobre caminhos limpos e em minúsculas; dentro = `Rel` sem `..` no começo). `raizRepo` é a pasta do `go.mod`, achada subindo do diretório do teste.
-  - `func pedacosMedidor(s string) []string`: sequências de letras e dígitos de qualquer tamanho, em NFC (`emNFC`), por `normalizarPalavra` (a "palavra nativa" de 8.2). As fichas são as de `fichasDoTexto(emNFC(s))`.
-  - `func perdidos(nativo, saida []string) int`: soma, por item, de `max(0, ocorrências em nativo − ocorrências em saida)`.
-  - `func repetidas(nativo, ocr, saida []string) int`: soma, por item, de `max(0, saida − max(nativo, ocr))`.
-  - `type relatorioMedicao struct{ valores map[string]float64 }` com `func (r *relatorioMedicao) somar(chave string, v float64)` e `func (r *relatorioMedicao) escrever(w io.Writer) error`: uma linha `chave\tvalor` por chave, em ordem alfabética, valor com `strconv.FormatFloat(v, 'f', -1, 64)`. É a única saída do medidor: só contagens, tempos e nomes de regra. Nunca texto, nome de arquivo, caminho nem nome de documento.
-  - Cache: `type entradaCacheOCR struct{ Versao int; TextoStdout string }` (a Task 10 acrescenta campos), em `<saída>/cache/<sha256 do PDF em hex>.json` como `map[int]entradaCacheOCR` (chave: página). `const versaoCacheRBc = 1`; entrada de outra versão é refeita.
+- Produces (pacote `etl`):
+  - Em `rbc_medir_test.go`, com `//go:build medir` na primeira linha: `func TestMedirRBc(t *testing.T)`. Roda só com a tag e a variável: `t.Skip` com `-short` e quando `EPROCIA_RBC_DIR` está vazia. Comando: `go test -tags medir ./internal/etl -run TestMedirRBc -v -timeout 0`. O gate não usa a tag, então nunca o roda.
+  - Em `rbc_medir_aux_test.go`, sem tag:
+    - `func pastaSaidaMedidor(pedida string) (string, error)`: `pedida` vem de `EPROCIA_RBC_SAIDA`; vazia vira `filepath.Join(os.TempDir(), "eprocia-rbc-medicao")`. Caminho relativo é erro (o `TestMedirRBc` faz `t.Fatal`). Com `filepath.Abs` e `filepath.Clean`, sobe da própria pasta até a raiz do volume; se a pasta ou qualquer ancestral tem `.git` (arquivo ou pasta) ou `go.mod`, é erro. Assim nenhuma saída cai num checkout ou numa worktree.
+    - `func pedacosMedidor(s string) []string`: sequências de letras e dígitos de qualquer tamanho, em NFC (`emNFC`), por `normalizarPalavra` (a "palavra nativa" de 8.2). As fichas são as de `fichasDoTexto(emNFC(s))`.
+    - `func perdidos(nativo, saida []string) int`: soma, por item, de `max(0, ocorrências em nativo − ocorrências em saida)`.
+    - `func repetidas(nativo, ocr, saida []string) int`: soma, por item, de `max(0, saida − max(nativo, ocr))`.
+    - `type relatorioMedicao struct{ valores map[string]float64 }` com `func (r *relatorioMedicao) somar(chave string, v float64)` e `func (r *relatorioMedicao) escrever(w io.Writer) error`: uma linha `chave\tvalor` por chave, em ordem alfabética, valor com `strconv.FormatFloat(v, 'f', -1, 64)`. É a única saída do medidor: só contagens, tempos e nomes de regra. Nunca texto, nome de arquivo, caminho nem nome de documento.
+    - `func tarefaDaAnalise(pg int, an analisePagina) ocrTask`: a `ocrTask` que o `ParsePages` agendaria para a página (`pageNum`, `fallback: an.texto`, `motivo: an.motivo`, `linhasAcima: an.linhasAcima`; a Task 9 acrescenta `geo`). O medidor monta as tarefas por ela, para passar pelo mesmo caminho da produção.
+    - Cache: `type entradaCacheOCR struct{ Versao int; TextoStdout string }` (a Task 10 acrescenta campos), em `<saída>/cache/<sha256 do PDF em hex>.json` como `map[int]entradaCacheOCR` (chave: página). `const versaoCacheRBc = 1`; entrada de outra versão é refeita.
 
-- [ ] **Step 1: Write the failing tests** (dados sintéticos):
-  - `TestPastaSaidaMedidor`: com `raiz := t.TempDir()`, `pastaSaidaMedidor(raiz, filepath.Join(raiz, "x"))` dá erro; `pastaSaidaMedidor(raiz, strings.ToUpper(filepath.Join(raiz, "x")))` dá erro; `pastaSaidaMedidor(raiz, outra)` com `outra := t.TempDir()` devolve `outra`; `pastaSaidaMedidor(raiz, "")` devolve `filepath.Join(os.TempDir(), "eprocia-rbc-medicao")`.
+- [ ] **Step 1: Write the failing tests** em `rbc_medir_aux_test.go` (dados sintéticos):
+  - `TestPastaSaidaMedidor`: `pastaSaidaMedidor("x")` dá erro (relativo); com `raiz := t.TempDir()` e `os.Mkdir(filepath.Join(raiz, ".git"), 0o755)`, `pastaSaidaMedidor(filepath.Join(raiz, "a", "b"))` dá erro; o mesmo com um arquivo `.git` (como numa worktree) e com um `go.mod` no lugar da pasta `.git`; uma pasta dentro do checkout em que o teste roda (a pasta do `go.mod`, achada subindo de `os.Getwd()`, mais `"saida-medidor"`) dá erro; `outra := t.TempDir()` devolve `outra` (se o `%TEMP%` da máquina tiver um ancestral com `.git` ou `go.mod`, `t.Skip` com o motivo); `pastaSaidaMedidor("")` devolve `filepath.Join(os.TempDir(), "eprocia-rbc-medicao")` (mesma ressalva).
   - `TestMedidor_Contagens`: `pedacosMedidor("Fls. 12, Petição de 2O25")` = `["fls" "12" "peticao" "de" "2o25"]`; `perdidos(pedacosMedidor("a b b c"), pedacosMedidor("b c d"))` = 2; `repetidas(pedacosMedidor("a b"), pedacosMedidor("a a"), pedacosMedidor("a a a b b"))` = 2.
   - `TestRelatorioMedicao_SoNumeros`: preencha `somar("r100m.bytes", 1234)`, `somar("paginas_juncao", 3)`, `somar("ocr.stdout_ms_mediana_por_pagina", 812.5)`; `escrever` gera exatamente `"ocr.stdout_ms_mediana_por_pagina\t812.5\npaginas_juncao\t3\nr100m.bytes\t1234\n"`, e toda linha casa com `^[a-z0-9_.]+\t-?[0-9]+(\.[0-9]+)?$`.
+  - `TestTarefaDaAnalise`: `tarefaDaAnalise(3, analisePagina{texto: "nativo", motivo: motivoImagemDescoberta, linhasAcima: 2})` dá `ocrTask{pageNum: 3, fallback: "nativo", motivo: motivoImagemDescoberta, linhasAcima: 2}`.
 
 - [ ] **Step 2: Run to verify they fail**
 
-Run: `go test ./internal/etl -run "TestPastaSaidaMedidor|TestMedidor_Contagens|TestRelatorioMedicao_SoNumeros" -v`
+Run: `go test ./internal/etl -run "TestPastaSaidaMedidor|TestMedidor_Contagens|TestRelatorioMedicao_SoNumeros|TestTarefaDaAnalise" -v`
 Expected: FAIL de asserção (esqueletos antes).
 
-- [ ] **Step 3: Implement** os auxiliares e `TestMedirRBc`, que faz, para cada `*.zip` de `EPROCIA_RBC_DIR` (sem descer em subpastas):
-  1. `trocarPoppler(t, ocr.InfoPDF, ocr.TextoPDF)` uma vez no começo (o `TestMain` deixa o segundo leitor falso).
-  2. Copia o ZIP para `<saída>/trabalho/` (o `ProcessarEntrada` grava o `.txt` ao lado do ZIP: nada pode ser gravado na pasta do dono) e lê os PDFs com `LerEntrada([]string{copia})`, só as entradas `.pdf`.
-  3. Para cada PDF: bytes em memória, hash, cópia em `<saída>/trabalho/` para o OCR; `abrirLeitorPDF`, `listarPaginas`, e `analisarPagina(pg, n, true, slog.New(slog.DiscardHandler))`; ficam as páginas com `precisaOcr` e `motivo == motivoImagemDescoberta`. PDF que a biblioteca recusa fica fora (conta em `pdfs_recusados`).
-  4. Blocos de até `maxPaginasBlocoOCR` dessas páginas por PDF. Texto do OCR do cache ou de `ocr.RunOCRPaginas(ctx, caminho, bloco, "normal", nil)`; o tempo de cada bloco, 3 repetições (com o cache cheio, só o tempo é refeito).
-  5. Por página: saída da R100m, tempo de `juntarOCRComNativo` (20 repetições, mediana), e as contagens de 8.2 que não dependem da RBc.
-  6. Tempo do ZIP: `NewPipeline().ProcessarEntrada(ctx, Entrada{Kind: "zip", Caminhos: []string{copia}}, &models.Config{OcrMode: "normal", CleaningLevel: "standard"}, nil, nil)`, 3 repetições, mediana.
-  7. Grava o relatório em `<saída>/rbc-medicao-<AAAAMMDD-HHMMSS>.txt` e faz `t.Log` só das linhas do relatório.
+- [ ] **Step 3: Implement** os auxiliares e `TestMedirRBc`, sem `t.Parallel()`, que faz:
+  1. `pastaSaidaMedidor(os.Getenv("EPROCIA_RBC_SAIDA"))`; erro é `t.Fatal`.
+  2. Descarta o log durante a medição: guarda `slog.Default()`, `log.Writer()` e `log.Flags()`, faz `slog.SetDefault(slog.New(slog.DiscardHandler))` e restaura os três no `t.Cleanup` (`slog.SetDefault`, depois `log.SetOutput` e `log.SetFlags`, nessa ordem), como manda o `CLAUDE.md`.
+  3. `trocarPoppler(t, ocr.InfoPDF, ocr.TextoPDF)` (o `TestMain` deixa o segundo leitor falso).
+  4. Para cada `*.zip` de `EPROCIA_RBC_DIR` (sem descer em subpastas): copia o ZIP para `<saída>/trabalho/` (o `ProcessarEntrada` grava o `.txt` ao lado do ZIP: nada pode ser gravado na pasta do dono) e lê os PDFs com `LerEntrada([]string{copia})`, só as entradas `.pdf`.
+  5. Para cada PDF: bytes em memória, hash, cópia em `<saída>/trabalho/` para o OCR; `abrirLeitorPDF`, `listarPaginas` e `analisarPagina(pg, n, true, slog.New(slog.DiscardHandler))`; ficam as páginas com `precisaOcr` e `motivo == motivoImagemDescoberta`, cada uma com `tarefaDaAnalise`. PDF que a biblioteca recusa fica fora (conta em `pdfs_recusados`).
+  6. Blocos de até `maxPaginasBlocoOCR` dessas páginas por PDF. Texto do OCR do cache ou de `ocr.RunOCRPaginas(ctx, caminho, bloco, "normal", nil)`; o tempo de cada bloco, 3 repetições (com o cache cheio, só o tempo é refeito).
+  7. Por página: a saída da R100m é `conteudoAposOCR(tarefa, texto)`, o mesmo caminho do despacho (com a reserva quando o OCR vem em branco ou ilegível; conta em `paginas_reserva`); o tempo de `juntarOCRComNativo` (20 repetições, mediana); e as contagens de 8.2 que não dependem da RBc.
+  8. Tempo do ZIP: `NewPipeline().ProcessarEntrada(ctx, Entrada{Kind: "zip", Caminhos: []string{copia}}, &models.Config{OcrMode: "normal", CleaningLevel: "standard"}, nil, nil)`, 3 repetições, mediana.
+  9. Grava o relatório em `<saída>/rbc-medicao-<AAAAMMDD-HHMMSS>.txt` e faz `t.Log` só das linhas do relatório.
 
-  Chaves desta tarefa: `zips`, `pdfs`, `pdfs_recusados`, `paginas_juncao`, `linhas_nativas`, `palavras_nativas`, `fichas_nativas`, `fichas_nativas_digito`, e, com o prefixo `r100m.`: `palavras_perdidas`, `fichas_perdidas`, `fichas_digito_perdidas`, `linhas_inseridas`, `palavras_repetidas`, `bytes`, `juncao_ns_mediana_por_pagina`; `ocr.stdout_ms_total`, `ocr.stdout_ms_mediana_por_pagina`; `zip.sem_rbc_ms_total` (soma das medianas por ZIP). Perda e repetição se contam por página e se somam (8.2). Linhas inseridas pela R100m: as de `presencaR100m` falsas.
+  Chaves desta tarefa: `zips`, `pdfs`, `pdfs_recusados`, `paginas_juncao`, `paginas_reserva`, `linhas_nativas`, `palavras_nativas`, `fichas_nativas`, `fichas_nativas_digito`, e, com o prefixo `r100m.`: `palavras_perdidas`, `fichas_perdidas`, `fichas_digito_perdidas`, `linhas_inseridas`, `palavras_repetidas`, `bytes`, `juncao_ns_mediana_por_pagina`; `ocr.stdout_ms_total`, `ocr.stdout_ms_mediana_por_pagina`; `zip.sem_rbc_ms_total` (soma das medianas por ZIP). Perda e repetição se contam por página e se somam (8.2). Linhas inseridas pela R100m: as de `presencaR100m` falsas.
 
 - [ ] **Step 4: Run to verify they pass**
 
-Run: os três testes acima com `-v`; `go test ./internal/etl -run TestMedirRBc -v` (sem a variável) termina em `SKIP`; depois o gate.
+Run: os quatro testes acima com `-v`; `go test -tags medir ./internal/etl -run TestMedirRBc -v` (sem a variável) termina em `SKIP`; `go vet -tags medir ./internal/etl`; depois o gate.
 Expected: PASS e SKIP. **Não** defina `EPROCIA_RBC_DIR`.
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add internal/etl/rbc_medir_test.go
+git add internal/etl/rbc_medir_test.go internal/etl/rbc_medir_aux_test.go
 git commit -F <mensagem>   # test(etl): medidor da junção, linha de base da R100m
 ```
 
@@ -399,7 +406,7 @@ func userUnitDe(page pdf.Page) float64        // idem; ausente = 1
   - `TestTr_NaoMudaTextoNemMetricas` (**guarda de regressão**, O2): para cada página de `paginasSinteticas()` (`pdf_sinteticos_test.go`, que inclui `digitalizado-camada-ocr` com `3 Tr`) e para a página do `TestTr_Form` (b), `extrairNativoSeguro` da página e da mesma página com todo `[0-7] Tr` tirado do stream (regex `\b[0-7] Tr\b`) dão o mesmo texto e as mesmas `valida`, `fImg`, `fTxt`, `fDesc`, `linhasAcima` e `formsIgnorados`.
   - `TestGeometria_CaixasDaPagina` (com `paginaComXObjectsMB` e, para herança, trocando `/Count 1` em `objs[1]` por `/Count 1 <chave>`): `/CropBox [10 20 500 800]` própria dá `caixaCrop == caixa{10, 20, 500, 800}` e `temCrop`; a mesma herdada do `/Pages`, igual; `/CropBox [-10 -10 700 900]` dá a A4 (recortada); `/Rotate 90` herdado dá 90; `/Rotate 450` dá 90; `/Rotate -90` dá 270; `/Rotate 45` e `/Rotate 90.5` dão -1; sem `/Rotate`, 0; `/UserUnit 2` dá 2; sem, 1.
   - `TestGeometria_SemImagemUtil`: `paginaComXObjects(tF(72, 700, "So texto"), "")` dá `m.geo == nil`.
-  - `TestCaixaRenderizada`: `g := &geometriaNativa{caixaMedia: a4}`; `(1240, 1754)` e `(1242, 1756)` dão `a4, true`; `(1243, 1754)` dá false; com `caixaCrop: caixa{0, 0, 500, 700}, temCrop: true`, `(1042, 1458)` dá a crop; com MediaBox e CropBox de mesmo tamanho, vence a MediaBox.
+  - `TestCaixaRenderizada`: `g := &geometriaNativa{caixaMedia: a4}`; `(1240, 1754)` e `(1241, 1756)` dão `a4, true` (o esperado é `595·150/72 = 1239,58` por `842·150/72 = 1754,17`); `(1243, 1754)` e `(1240, 1757)` dão false; com `caixaCrop: caixa{0, 0, 500, 700}, temCrop: true`, `(1042, 1458)` dá a crop; com MediaBox e CropBox de mesmo tamanho, vence a MediaBox.
   - `TestCaixaRenderizada_PdftoppmUsaMediaBox` (real, pulado com `-short`): PDF de uma página com `/MediaBox [0 0 595 842] /CropBox [50 50 545 792]` e uma linha Helvetica; `ocr.RunOCRPaginasComCaixas(ctx, caminho, []int{1}, "normal", nil)`; `Caixas != nil` e `caixaRenderizada(&geometriaNativa{caixaMedia: a4, caixaCrop: caixa{50, 50, 545, 792}, temCrop: true}, cx.Largura, cx.Altura)` devolve a4. Fixa que o `pdftoppm` usa a MediaBox.
 
 - [ ] **Step 2: Run to verify they fail**
@@ -446,6 +453,7 @@ type parRBc struct {
 	ocr, nat string // pedaços normalizados
 	digito   bool   // o pedaço do OCR tem dígito
 	difs     int    // posições que diferem (só parDigito; 0 nos outros)
+	linha    int    // índice da linha nativa (em linhasNativas) do campo; parear deixa 0, juntarPosicionalDetalhado preenche
 }
 
 func pedacosRBc(s string) []string                       // emNFC, sequências de letras e dígitos de qualquer tamanho, normalizarPalavra
@@ -635,7 +643,9 @@ func juntarComTrocadas(ocrText, nativo string, linhasAcima int, trocada, presenc
   5. Campo de cada linha (3.6): não vazio, numa linha do tsv só, contíguo, com ao menos uma ficha (`fichasDoTexto(emNFC(...))` das palavras unidas por espaço) e `parear(pedacosRBc(campo), pedacosRBc(nat[i]))` aceito. Senão a linha não troca.
   6. Nenhuma troca: devolve como queda, mas com `queda = quedaNenhuma` (saída da R100m).
   7. Troca (3.9.1): em cada linha do OCR com campo, `strings.Fields` antes do campo, `nat[i]` (o texto que `linhasNativas` devolve) e as palavras depois, unidos por um espaço; vários campos na mesma linha, cada um no seu lugar. As outras linhas ficam como estão. O texto trocado é `strings.Join(linhas, "\n")` mais o espaço do fim de `ocrText` (o que `TrimRightFunc(unicode.IsSpace)` tirou).
-  8. `saida, presente := juntarComTrocadas(trocado, nativo, linhasAcima, trocada, presR)`; `trocadas` são os índices trocados, `inseridas` os não trocados com `presente` falso, `pares` os de cada campo trocado, na ordem das linhas nativas.
+  8. `saida, presente := juntarComTrocadas(trocado, nativo, linhasAcima, trocada, presR)`; `trocadas` são os índices trocados, `inseridas` os não trocados com `presente` falso, `pares` os de cada campo trocado, na ordem das linhas nativas, cada um com `linha` = o índice da linha nativa do campo.
+
+  Ordem de implementação: escreva `juntarComTrocadas` por inteiro primeiro (com `trocada == nil` igual à R100m de hoje) e troque `juntarOCRComNativo` para chamá-la; rode os testes da R100m e só então crie o esqueleto de `juntarPosicionalDetalhado`. Assim a R100m nunca fica quebrada no meio da tarefa.
 
 - [ ] **Step 1: Write the failing tests** `internal/etl/pdf_juncao_rbc_test.go` (o arquivo traz o DSL dos casos, que as Tasks 7, 8 e 9 reusam):
 
@@ -673,7 +683,7 @@ type palT struct {
 // com 0,3·tam de espaço entre elas.
 func em(x, y float64, texto string) []palT {
 	var ps []palT
-	for _, w := range strings.Fields(texto) {
+	for w := range strings.FieldsSeq(texto) {
 		ps = append(ps, palT{w, x, y, tamRBc})
 		x += 0.6*tamRBc*float64(utf8.RuneCountInString(w)) + 0.3*tamRBc
 	}
@@ -765,6 +775,9 @@ func casosRBc() []casoRBc {
 			r100m: "TEXTO DA IMAGEM\nItem sol\n\nItem 501", want: "="},
 		{nome: "03f obs contra 085", ocr: [][]palT{imagemRBc, em(72, 100, "Item obs")}, nat: []natT{{texto: "Item 085", x: 72, y: 100}},
 			r100m: "TEXTO DA IMAGEM\nItem obs\n\nItem 085", want: "="},
+		// Campo sem ficha (3.6.4): só um pedaço curto sem dígito não troca nada.
+		{nome: "03g campo sem ficha", ocr: [][]palT{imagemRBc, em(72, 100, "de")}, nat: []natT{{texto: "de 2025", x: 72, y: 100}},
+			r100m: "TEXTO DA IMAGEM\nde\n\nde 2025", want: "="},
 		{nome: "04 palavra sem par", ocr: [][]palT{imagemRBc, em(72, 100, "FULANO Assinado em 06/11/2025")}, nat: []natT{assinado},
 			r100m: "TEXTO DA IMAGEM\nFULANO Assinado em 06/11/2025\n\nAssinado em 05/11/2025", want: "="},
 		{nome: "05a campo em duas linhas do tsv", ocr: [][]palT{imagemRBc, em(72, 100, "Assinado em"), em(150, 100, "06/11/2025")}, nat: []natT{assinado},
@@ -847,12 +860,12 @@ func TestJuntarPosicional_Casos(t *testing.T) {
 // Os pares devolvidos são os do campo trocado, na ordem do campo.
 func TestJuntarPosicional_ParesDoCampo(t *testing.T) {
 	ocrText, cx := paginaOCRT(imagemRBc, em(72, 100, "Ano 2O25 06"))
-	nativo, geo := geoT(natT{texto: "Ano 2026 05", x: 72, y: 100})
+	nativo, geo := geoT(natT{texto: "Folha 12", x: 72, y: 120}, natT{texto: "Ano 2026 05", x: 72, y: 100})
 	res := juntarPosicionalDetalhado(ocrText, nativo, 0, geo, cx)
 	want := []parRBc{
-		{tipo: parIgual, ocr: "ano", nat: "ano"},
-		{tipo: parDigito, ocr: "2o25", nat: "2026", digito: true, difs: 1},
-		{tipo: parDigito, ocr: "06", nat: "05", digito: true, difs: 1},
+		{tipo: parIgual, ocr: "ano", nat: "ano", linha: 1},
+		{tipo: parDigito, ocr: "2o25", nat: "2026", digito: true, difs: 1, linha: 1},
+		{tipo: parDigito, ocr: "06", nat: "05", digito: true, difs: 1, linha: 1},
 	}
 	if !slices.Equal(res.pares, want) {
 		t.Fatalf("pares = %+v, quero %+v", res.pares, want)
@@ -867,6 +880,17 @@ func TestJuntarPosicional_LinhaDeBaseMaisProxima(t *testing.T) {
 	res := juntarPosicionalDetalhado(ocrText, nativo, 0, geo, cx)
 	if res.saida != "Folha 12\nAnexo 3" || !slices.Equal(res.trocadas, []int{0, 1}) {
 		t.Fatalf("RBc = %q, trocadas %v; quero \"Folha 12\nAnexo 3\" e [0 1]", res.saida, res.trocadas)
+	}
+}
+
+// Empate (3.5): duas linhas nativas na mesma linha de base, com as faixas
+// horizontais cruzadas; a palavra no cruzamento vai para a de menor índice.
+func TestJuntarPosicional_EmpateMenorIndice(t *testing.T) {
+	ocrText, cx := paginaOCRT(slices.Concat(em(72, 100, "Folha"), []palT{{"l2", 114, 100, 10}}))
+	nativo, geo := geoT(natT{texto: "Folha 12", x: 72, y: 100}, natT{texto: "Anexo 12", x: 118, y: 100})
+	res := juntarPosicionalDetalhado(ocrText, nativo, 0, geo, cx)
+	if res.saida != "Folha 12\nAnexo 12" || !slices.Equal(res.trocadas, []int{0}) {
+		t.Fatalf("RBc = %q, trocadas %v", res.saida, res.trocadas)
 	}
 }
 ```
@@ -1305,22 +1329,28 @@ func conferirP2(ocrText string, nat []string, res resultadoRBc) error {
 	if n := semParOraculo(tirados, trazidos); n > 0 {
 		return fmt.Errorf("P2: %d pedaço(s) do OCR tirado(s) sem par: %q contra %q", n, tirados, trazidos)
 	}
-	var declarados, nativos []string
+	// Cada par declarado consome dos pedaços da sua própria linha nativa, que
+	// precisa estar entre as trocadas.
+	sobra := map[int]map[string]int{}
+	var declarados []string
 	for _, p := range res.pares {
 		if !serveOraculo(p.ocr, p.nat) {
 			return fmt.Errorf("P2: par declarado %q -> %q não serve", p.ocr, p.nat)
 		}
-		declarados, nativos = append(declarados, p.ocr), append(nativos, p.nat)
+		if !slices.Contains(res.trocadas, p.linha) {
+			return fmt.Errorf("P2: par %q -> %q declarado na linha %d, que não foi trocada", p.ocr, p.nat, p.linha)
+		}
+		if sobra[p.linha] == nil {
+			sobra[p.linha] = contarOraculo(pedacosOraculoRBc(nat[p.linha]))
+		}
+		if sobra[p.linha][p.nat]--; sobra[p.linha][p.nat] < 0 {
+			return fmt.Errorf("P2: pedaço nativo %q usado mais vezes do que a linha %d traz", p.nat, p.linha)
+		}
+		declarados = append(declarados, p.ocr)
 	}
 	slices.Sort(declarados)
 	if !slices.Equal(declarados, tirados) {
 		return fmt.Errorf("P2: pares declarados %q, pedaços tirados %q", declarados, tirados)
-	}
-	sobra := contarOraculo(trazidos)
-	for _, n := range nativos {
-		if sobra[n]--; sobra[n] < 0 {
-			return fmt.Errorf("P2: pedaço nativo %q usado mais vezes do que as linhas trocadas trazem", n)
-		}
 	}
 	return nil
 }
@@ -1447,6 +1477,8 @@ Spec: 4 (último item), 5.3, 7.4, 7.5.
   - `registrarOCR(task ocrTask, ocrText string, caixas *ocr.CaixasPagina, err error)` chama `conteudoAposOCRComCaixas(task, ocrText, caixas)`; os chamadores de hoje passam nil.
   - `func conteudoAposOCRComCaixas(task ocrTask, ocrText string, caixas *ocr.CaixasPagina) (string, bool)`: igual a `conteudoAposOCR` de hoje, mas o ramo `motivoImagemDescoberta` chama `juntarPosicional(ocrText, task.fallback, task.linhasAcima, task.geo, caixas)`. `conteudoAposOCR(task, ocrText)` vira `conteudoAposOCRComCaixas(task, ocrText, nil)`.
   - `runOCRBloco`: com `d.p.loteCaixas != nil` e alguma tarefa com `geo`, o bloco inteiro (também o de uma página) roda por `runOCRBlocoCaixas(tasks)`: `loteCaixas(ctx, caminho, paginas, d.concluir)`, cada página registrada com `caixasParaJuncao(task, pg.Caixas)`. Falha do lote, como hoje: cancelado, sai; senão `medidas.refacao`, `Warn` igual, e página a página, a tarefa com `geo` por `loteCaixas` com uma página e as outras por `runOCRTask`, com a mesma contagem de prazos seguidos. Sem `loteCaixas` ou sem tarefa com `geo`: o caminho de hoje. Número de páginas devolvidas diferente do pedido é erro do lote, como hoje.
+  - `pdf_ocr_despacho.go`: `var aoRegistrarPagina func(task ocrTask, content string)`, nil em produção; `registrarOCR` o chama, quando não nil, no ramo sem erro, com o `content` já decidido, antes de gravar em `paginasMap`. Só o medidor o liga.
+  - `rbc_medir_aux_test.go`: `tarefaDaAnalise` passa a copiar `geo: an.geo` quando `an.motivo == motivoImagemDescoberta`, como `agendar`.
   - `TestMain` (`abertura_test.go`): `executarOCRComCaixas = nil` junto dos falsos do segundo leitor. Teste que quer o real faz `antigo := executarOCRComCaixas; executarOCRComCaixas = ocr.RunOCRPaginasComCaixas; t.Cleanup(func() { executarOCRComCaixas = antigo })`.
 
 - [ ] **Step 1: Write the failing tests** `internal/etl/pdf_despacho_rbc_test.go` (7.4). Base comum:
@@ -1476,7 +1508,9 @@ const (
   - `TestDespachoRBc_BlocoDeUmaPaginaComGeo`: só `tarefaJuncao(1)`; `loteCaixas` chamado com `[1]`; `runner` não chamado; página 1 com `saidaRBcCaso02`.
   - `TestDespachoRBc_SemLoteCaixas`: `comOCRComCaixas(nil)`; tarefas `tarefaJuncao(1)` e a 2; `lote` chamado com `[1 2]` e devolve `paginaJuncao().Texto` para a 1; página 1 com `saidaR100mCaso02`.
   - `TestDespachoRBc_FalhaRefazPaginaAPagina`: `loteCaixas` falha (`errors.New("tesseract caiu")`) no pedido `[1 2]` e acerta no `[1]`; `runner` chamado só para a página 2; chamadas de `loteCaixas` `[[1 2] [1]]`; página 1 com `saidaRBcCaso02`; páginas avisadas `[1 2]`, uma vez cada, mesmo com o `loteCaixas` falso avisando a página 1 antes de falhar.
-  - `TestDespachoRBc_TSVIlegivel`: `loteCaixas` devolve `paginaJuncao()` com `Caixas: nil` e sem erro; chamado uma vez só (o bloco não é refeito); página 1 com `saidaR100mCaso02`.
+  - `TestDespachoRBc_TSVIlegivel`: o bloco é `tarefaJuncao(1)` e a página 2 sem `geo` (`motivoPadrao`); `loteCaixas` é chamado com `[1 2]` e devolve, sem erro, `{Texto: paginaJuncao().Texto, Caixas: nil}` para a 1 e `{Texto: "ocr da página 2", Caixas: nil}` para a 2; chamado uma vez só (o bloco não é refeito); página 1 com `saidaR100mCaso02`, página 2 com `"ocr da página 2"`.
+  - `TestRegistrarOCR_Gancho`: com `aoRegistrarPagina` ligado (restaurado a nil no `t.Cleanup`), `d.runOCRBloco([]ocrTask{tarefaJuncao(1)})` com o `loteCaixas` do caso 02 chama o gancho uma vez, com `pageNum == 1` e `content == saidaRBcCaso02`; com OCR que falha (`runner` e `loteCaixas` com erro), o gancho não é chamado.
+  - `TestTarefaDaAnalise` (em `rbc_medir_aux_test.go`) ganha o caso com `geo`: `tarefaDaAnalise(1, analisePagina{motivo: motivoImagemDescoberta, geo: g})` leva `geo: g`; com `motivoPadrao`, `geo` fica nil.
   - `TestCaixasParaJuncao`: `caixasParaJuncao(ocrTask{motivo: motivoImagemDescoberta}, cx)` é nil (sem geo); `caixasParaJuncao(ocrTask{motivo: motivoPadrao, geo: g}, cx)` é nil; `caixasParaJuncao(tarefaJuncao(1), cx)` é `cx`.
   - `TestConteudoAposOCRComCaixas_ReservaAntes` (Review Focus 5): com `tarefaJuncao(1)` e as caixas do caso 02, OCR `"   \n"` e OCR `marcadorIlegivel`-like ilegível (use um texto que `textoIlegivel` aceite, como os de `TestConteudoAposOCR`) devolvem `(task.fallback, false)`; o OCR do caso 02 devolve `(saidaRBcCaso02, true)`.
 
@@ -1488,14 +1522,14 @@ Recebido pela secretaria da vara na data acima, conforme registro numero 000123 
 Assinado eletronicamente por FULANO DE TAL, servidor da secretaria, para os devidos fins.
 ```
 
-  gravado com `pdfgen.Document`. Exige: `analisarPagina` com OCR ligado dá `precisaOcr`, `motivoImagemDescoberta` e `geo != nil`; `ParsePages` com o parser ligado a `ocr.RunOCRPaginas`/`ocr.RunOCR` (modo `normal`) e a um `loteCaixas` que embrulha `ocr.RunOCRPaginasComCaixas` e registra que `Caixas != nil`; na página 1: `motivo_ocr == "imagem_descoberta"`, cada linha nativa aparece exatamente uma vez no `content` (`strings.Count == 1`); toda palavra de 5 letras ou mais das linhas de `pdfgen.Text(30, 0)` que aparece no `content` da mesma página processada sem `loteCaixas` aparece também no `content` com ele; e `categoriaPagina` é a mesma nas duas execuções.
+  gravado com `pdfgen.Document`. Exige: `analisarPagina` com OCR ligado dá `precisaOcr`, `motivoImagemDescoberta` e `geo != nil`; `ParsePages` com o parser ligado a `ocr.RunOCRPaginas`/`ocr.RunOCR` (modo `normal`) e a um `loteCaixas` que embrulha `ocr.RunOCRPaginasComCaixas` e registra que `Caixas != nil`; na página 1: `motivo_ocr == "imagem_descoberta"`, cada linha nativa aparece exatamente uma vez no `content` (`strings.Count == 1`); toda palavra de 5 letras ou mais das linhas de `pdfgen.Text(30, 0)` que aparece no `content` da mesma página processada sem `loteCaixas` aparece também no `content` com ele; e `categoriaPagina` é a mesma nas duas execuções. Por fim, com a `geo` de `analisarPagina` e as `Caixas` reais que o `loteCaixas` registrou para a página 1, `juntarPosicionalDetalhado(texto, an.texto, an.linhasAcima, an.geo, caixas)` dá `queda == quedaNenhuma` e `trocadas` não vazio: prova as pré-condições 4 (caixa renderizada) e 6 (texto do `.txt` alinhado com o tsv) sobre o tesseract real.
 
 - [ ] **Step 2: Run to verify they fail**
 
-Run: `go test ./internal/etl -run "TestDespachoRBc|TestCaixasParaJuncao|TestConteudoAposOCRComCaixas|TestParsePages_RBcPontaAPonta" -v`
+Run: `go test ./internal/etl -run "TestDespachoRBc|TestRegistrarOCR_Gancho|TestTarefaDaAnalise|TestCaixasParaJuncao|TestConteudoAposOCRComCaixas|TestParsePages_RBcPontaAPonta" -v`
 Expected: FAIL de asserção (esqueletos antes).
 
-- [ ] **Step 3: Implement** o descrito em Interfaces. Nenhum log novo, nenhum campo novo no mapa da página.
+- [ ] **Step 3: Implement** o descrito em Interfaces. Nenhum log novo, nenhum campo novo no mapa da página; o único acréscimo fora da RBc é o gancho nil `aoRegistrarPagina`.
 
 - [ ] **Step 4: Run to verify they pass**
 
@@ -1505,7 +1539,7 @@ Expected: PASS; `pdf_parser_lote_test.go`, `categoria_test.go`, `forcar_ocr_test
 - [ ] **Step 5: Commit**
 
 ```bash
-git add internal/etl/pdf_parser.go internal/etl/pdf_ocr_despacho.go internal/etl/pdf_juncao.go internal/etl/relatorio.go internal/etl/pipeline.go internal/etl/abertura_test.go internal/etl/pdf_despacho_rbc_test.go internal/etl/pipeline_rbc_test.go <testes ajustados pela assinatura>
+git add internal/etl/pdf_parser.go internal/etl/pdf_ocr_despacho.go internal/etl/pdf_juncao.go internal/etl/relatorio.go internal/etl/pipeline.go internal/etl/abertura_test.go internal/etl/pdf_despacho_rbc_test.go internal/etl/pipeline_rbc_test.go internal/etl/rbc_medir_aux_test.go <testes ajustados pela assinatura>
 git commit -F <mensagem>   # feat(etl): RBc no pipeline, só nos blocos com página da junção
 ```
 
@@ -1515,7 +1549,7 @@ Spec: 8.2, 8.3 (item 4), 9.
 
 **Files:**
 - Create: `internal/ocr/caixas_bench_test.go`, `internal/etl/pdf_juncao_rbc_bench_test.go`
-- Modify: `internal/etl/rbc_medir_test.go`, `CLAUDE.md`
+- Modify: `internal/etl/rbc_medir_test.go` (tag `medir`), `internal/etl/rbc_medir_aux_test.go` (sem tag), `CLAUDE.md`
 
 **Interfaces:**
 - Consumes: tudo das Tasks 2 a 9; `conferirP1`, `pedacosTirados`, `semParOraculo`, `conferirP4` (Task 8).
@@ -1523,6 +1557,8 @@ Spec: 8.2, 8.3 (item 4), 9.
   - `BenchmarkOCRBloco` (`internal/ocr`), com subbenchmarks `caminho=stdout` (`RunOCRPaginas`) e `caminho=caixas` (`RunOCRPaginasComCaixas`) sobre um PDF gerado de 4 páginas `pdfgen.ScannedPage(pdfgen.Text(30, i))`, modo `normal`, gravado uma vez em `b.TempDir()` antes do `b.ResetTimer`.
   - `BenchmarkJuntar` (`internal/etl`), com `regra=r100m` e `regra=rbc` sobre as páginas de `gerarPaginaRBc` (semente fixa, 500 páginas montadas fora do laço). Informativo.
   - Medidor, versão do cache 2: `entradaCacheOCR` ganha `TextoTxt string` e `TSV *ocr.CaixasPagina`; o OCR do cache vem de `RunOCRPaginas` e de `RunOCRPaginasComCaixas` sobre os mesmos blocos.
+  - Caminho da produção: cada página da junção vira `tarefaDaAnalise(pg, an)` (com `geo`, Task 9), e a saída da RBc é `conteudoAposOCRComCaixas(tarefa, entrada.TextoTxt, caixasParaJuncao(tarefa, entrada.TSV))`, a da R100m `conteudoAposOCRComCaixas(tarefa, entrada.TextoStdout, nil)`; assim a reserva de OCR branco ou ilegível e o despacho por motivo valem no medidor como no pipeline. Para as contagens da RBc (`trocadas`, `inseridas`, `pares`, quedas), o medidor chama `juntarPosicionalDetalhado` com os mesmos argumentos só nas páginas em que `conteudoAposOCRComCaixas` não ficou com a reserva.
+  - `func conferirZip(esperado, obtido map[chavePagina]string) int` (sem tag, em `rbc_medir_aux_test.go`), com `type chavePagina struct{ pagina int; nativo [32]byte }` (`sha256` de `task.fallback`): número de chaves com conteúdo diferente, mais as que faltam ou sobram de um lado.
 
 - [ ] **Step 1: Write** os dois benchmarks e, no medidor, as chaves de 8.2 que faltam (dados sintéticos nos testes dos auxiliares; **não** rode o medidor em dado real):
   - `queda.<razão>` (`sem_caixas`, `sem_geo`, `rotacao`, `user_unit`, `caixa_nao_reconhecida`, `nativas_desalinhadas`, `ocr_desalinhado`) e `rbc.paginas_agiu`.
@@ -1533,9 +1569,11 @@ Spec: 8.2, 8.3 (item 4), 9.
   - `info.pedaco_curto_a_menos`: pares (página, pedaço de 1 ou 2 letras, sem dígito) com menos ocorrências na saída da RBc que na da R100m.
   - `ocr.caixas_ms_total`, `ocr.caixas_ms_mediana_por_pagina` (3 repetições por bloco, alternando a ordem dos dois caminhos), `ocr.blocos_txt_igual`, `ocr.blocos_txt_diferente`, `ocr.palavras_txt_diferentes` (por página, a soma de `|contagem no txt − contagem no stdout|` sobre `strings.Fields`).
   - `zip.com_rbc_ms_total` e `zip.sem_rbc_ms_total`: `ProcessarEntrada` com `executarOCRComCaixas = ocr.RunOCRPaginasComCaixas` e com `nil`, 3 repetições alternando a ordem, soma das medianas por ZIP.
+  - `aceite.divergencias_pipeline` (conferência por ZIP, R7): numa execução extra de `ProcessarEntrada` com a RBc ligada, fora das cronometradas, `executarOCRComCaixas` e `executarOCRPaginas` passam a servir o OCR do cache (chave: `sha256` do arquivo que o pipeline passa, e a página; página fora do cache vai ao OCR real) e `aoRegistrarPagina` guarda, sob mutex, o `content` das tarefas com `motivo == motivoImagemDescoberta` por `chavePagina`. O esperado é a saída da RBc que o medidor calculou para as mesmas páginas. Soma de `conferirZip` por ZIP; os três ganchos voltam ao valor antigo no `t.Cleanup`.
+  - Teste sem tag `TestConferirZip`: mapas iguais dão 0; um conteúdo diferente dá 1; uma chave só de um lado dá 1; duas páginas com o mesmo número e nativos diferentes são chaves distintas.
   - Em `CLAUDE.md`, seção "Processing pipeline", item 3, depois da frase da junção: uma frase sobre a RBc (com caixas do tsv e a posição das linhas nativas, `juntarPosicional` em `pdf_juncao_rbc.go` troca primeiro o campo do OCR cujo cada pedaço tem par na linha nativa da mesma faixa, e o nativo prevalece; sem pré-condição, a R100m, byte a byte; só nos blocos com página da junção, por `RunOCRPaginasComCaixas`); e, em "Known traps", uma linha: o `-c tessedit_create_txt=1 -c tessedit_create_tsv=1` com saída em arquivo é o único jeito de ter os dois numa execução; os nomes `txt tsv` no fim do comando são ignorados em silêncio, porque o tessdata embutido não tem `configs/`.
 
-- [ ] **Step 2: Run** os testes dos auxiliares do medidor e `go test ./internal/etl -run TestMedirRBc -v` (sem a variável: `SKIP`).
+- [ ] **Step 2: Run** os testes dos auxiliares do medidor (`TestPastaSaidaMedidor|TestMedidor_Contagens|TestRelatorioMedicao_SoNumeros|TestTarefaDaAnalise|TestConferirZip`), `go vet -tags medir ./internal/etl` e `go test -tags medir ./internal/etl -run TestMedirRBc -v` (sem a variável: `SKIP`).
 
 - [ ] **Step 3: Run the benchmark**
 
@@ -1550,7 +1588,7 @@ Expected: vet, `test -race`, `wails build` e smoke passam.
 - [ ] **Step 5: Commit**
 
 ```bash
-git add internal/ocr/caixas_bench_test.go internal/etl/pdf_juncao_rbc_bench_test.go internal/etl/rbc_medir_test.go CLAUDE.md
+git add internal/ocr/caixas_bench_test.go internal/etl/pdf_juncao_rbc_bench_test.go internal/etl/rbc_medir_test.go internal/etl/rbc_medir_aux_test.go CLAUDE.md
 git commit -F <mensagem>   # test: benchmark do OCR com tsv e medidor completo da RBc
 ```
 
@@ -1560,7 +1598,7 @@ git commit -F <mensagem>   # test: benchmark do OCR com tsv e medidor completo d
 
 Nenhum implementador faz esta parte.
 
-1. A linha de base sai depois da Task 2: o medidor roda sobre o commit da Task 2 nos ZIPs reais, com `EPROCIA_RBC_DIR` e `EPROCIA_RBC_SAIDA` fora do repositório. Depois da Task 10, o medidor roda de novo; as chaves `r100m.*` precisam dar os mesmos números da linha de base (a R100m não mudou).
-2. Critério de 8.3, todos obrigatórios: `aceite.fichas_nativas_perdidas_rbc == 0` e `aceite.linhas_r100m_fora_da_rbc == 0` (decisão d2); `aceite.palavras_ocr_tiradas_sem_par == 0`; `ocr.blocos_txt_diferente == 0`; `ocr.caixas_ms_total ≤ 1,03 × ocr.stdout_ms_total` e `zip.com_rbc_ms_total ≤ 1,03 × zip.sem_rbc_ms_total`; `rbc.palavras_repetidas ≤ 0,90 × r100m.palavras_repetidas` e `rbc.bytes < r100m.bytes` (Q4). Informativos: `queda.*` (se mais da metade das páginas cair, o relatório diz por quê antes de qualquer decisão), `rbc.palavras_perdidas`, `info.pedaco_curto_a_menos`.
+1. A linha de base sai depois da Task 2: o medidor roda sobre o commit da Task 2 nos ZIPs reais (`go test -tags medir ./internal/etl -run TestMedirRBc -v -timeout 0`), com `EPROCIA_RBC_DIR` e `EPROCIA_RBC_SAIDA` fora de qualquer checkout. Depois da Task 10, o medidor roda de novo; as contagens `r100m.*` precisam dar os mesmos números da linha de base (a R100m não mudou). Os tempos (`r100m.juncao_ns_mediana_por_pagina` e os de `ocr.*` e `zip.*`) ficam fora dessa comparação.
+2. Critério de 8.3, todos obrigatórios: `aceite.fichas_nativas_perdidas_rbc == 0` e `aceite.linhas_r100m_fora_da_rbc == 0` (decisão d2); `aceite.palavras_ocr_tiradas_sem_par == 0`; `ocr.blocos_txt_diferente == 0`; `aceite.divergencias_pipeline == 0` (R7); `ocr.caixas_ms_total ≤ 1,03 × ocr.stdout_ms_total` e `zip.com_rbc_ms_total ≤ 1,03 × zip.sem_rbc_ms_total`; `rbc.palavras_repetidas ≤ 0,90 × r100m.palavras_repetidas` e `rbc.bytes < r100m.bytes` (Q4). Informativos: `queda.*` (se mais da metade das páginas cair, o relatório diz por quê antes de qualquer decisão), `rbc.palavras_perdidas`, `info.pedaco_curto_a_menos`.
 3. Passou: a sessão principal leva os números ao dono e segue para o PR. Não passou em qualquer item obrigatório: **a RBc não entra**; a branch fica sem merge, e o relatório da medição vai ao dono com os números.
 4. No fim, a sessão principal apaga `<saída>/cache` e `<saída>/trabalho` (texto real de processo).

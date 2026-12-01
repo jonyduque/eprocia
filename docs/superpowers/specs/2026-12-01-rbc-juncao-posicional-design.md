@@ -122,7 +122,7 @@ O que muda:
 
 - `trecho` ganha `horizontal bool` e `invisivel bool`. Em `mostrar` (`pdf_texto.go:296-307`), com `m = tm × ctm`: horizontal quando `m[0] > 0`, `m[3] > 0`, `|m[1]| ≤ 0,001·|m[0]|` e `|m[2]| ≤ 0,001·|m[3]|` (sem giro, sem espelho, sem inclinação). `invisivel` quando o modo de renderização é 3 ou 7. Isso pede ao interpretador tratar o operador `Tr`: o modo fica em `estadoForm` (`pdf_texto.go:243-253`), então é salvo e restaurado em torno de cada Form (`rodarForm`, `pdf_texto.go:494` e `503`); e é salvo e restaurado em `q`/`Q`, que hoje só empilham a CTM (`pdf_texto.go:317-323`), então a pilha passa a guardar a CTM e o modo. Começa em 0 em cada página. O `Tr` só marca o trecho: não muda o texto extraído, nem `metricasPagina`, nem `linhasAcima` (teste de não regressão em 7.2).
 - `paraCadaLinha` passa também os trechos da linha a `f`. `montarEContar` monta, além do texto, um `[]linhaNativaPos` com uma entrada por linha emitida: `texto` (a linha montada), `x0` (menor `x`), `x1` (maior `fimX`), `y` (a linha de base que `paraCadaLinha` já usa), `tam` (maior `tamanho`), `elegivel` (todos os trechos horizontais e visíveis).
-- Uma `geometriaNativa{caixaMedia, caixaCrop caixa; temCrop bool; rotacao int; userUnit float64; linhas []linhaNativaPos}` sai de `extrairNativoContando` só quando a página tem imagem útil e métricas válidas (o mesmo caso em que `topo` é finito hoje, `pdf_texto.go:630`). Fora disso, nil, sem custo.
+- Uma `geometriaNativa{caixaMedia, caixaCrop caixa; temCrop bool; rotacao int; userUnit float64; linhas []linhaNativaPos}` sai de `extrairNativoContando` só quando a página tem imagem útil e métricas válidas (o mesmo caso em que `topo` é finito hoje, `pdf_texto.go:630`). Fora disso, nil, sem custo. Desvio aceito no plano: ela viaja em `metricasPagina.geo`, para zerar junto com as métricas quando o texto vem do `GetTextByRow` e chegar a `analisarPagina` sem mudar a assinatura de `extrairNativoContando`.
 - `/CropBox`, `/Rotate` e `/UserUnit` são lidos como a MediaBox (`mediaBoxDe`, `pdf_estrutura.go:14`): subindo por `/Parent`, no máximo 32 níveis, com pânico tratado como "não há".
 - `analisePagina` leva a geometria e o `agendar` (`pdf_parser.go:223`) a põe em `ocrTask.geo` só quando o motivo é `motivoImagemDescoberta`. Nos outros motivos ela é descartada ali.
 
@@ -181,7 +181,8 @@ Memória: as caixas lidas ocupam cerca de 2 vezes o tsv, uns 35 KB por página, 
 - **Refazer página a página** (`pdf_ocr_despacho.go:233-252`): a tarefa com `geo` roda por `loteCaixas` com uma página; as demais por `runOCRTask`, como hoje. A contagem de prazos seguidos e o `ErrPrazo` valem igual.
 - `registrarOCR` passa a receber as caixas da página (nil fora da junção) e chama `conteudoAposOCRComCaixas(task, texto, caixas)`. `conteudoAposOCR(task, texto)` (`pdf_juncao.go:30`) vira esse com caixas nil, para os testes de hoje continuarem valendo.
 - Em `conteudoAposOCRComCaixas`, só o ramo `motivoImagemDescoberta` muda: chama `juntarPosicional(ocrText, fallback, linhasAcima, geo, caixas)`, que confere as pré-condições e, falhando qualquer uma, devolve `juntarOCRComNativo(...)`. OCR em branco ou ilegível continua devolvendo a reserva antes de qualquer junção.
-- `juntarOCRComNativo` passa a chamar uma interna `juntarComTrocadas(ocrText, nativo, linhasAcima, trocada []bool)`; com `trocada` nil, a saída é a de hoje, byte a byte (`casosJuntar` e o teste de propriedade não mudam).
+- `juntarOCRComNativo` passa a chamar uma interna `juntarComTrocadas(ocrText, nativo, linhasAcima, trocada []bool)`; com `trocada` nil, a saída é a de hoje, byte a byte (`casosJuntar` e o teste de propriedade não mudam). Desvio aceito no plano: a assinatura é `juntarComTrocadas(ocrText, nativo string, linhasAcima int, trocada, presencaOriginal []bool) (string, []bool)`; o quinto argumento é o vetor de presença da R100m que 3.9.2 já manda calcular, e o segundo retorno dá as linhas inseridas sem recalcular.
+- Desvio aceito no plano: uma variável de pacote `aoRegistrarPagina func(task ocrTask, content string)`, nil em produção, é chamada por `registrarOCR` com o conteúdo final da página. Só o medidor a liga, para conferir o pipeline (8.1).
 
 ## 6. O que não muda
 
@@ -199,7 +200,7 @@ Memória: as caixas lidas ocupam cerca de 2 vezes o tsv, uns 35 KB por página, 
 ### 7.1 `internal/ocr`
 
 1. `lerTSV`, tabela. Caso válido com linhas no formato real: níveis 1 a 4 com `conf` `-1` e nível 5 com `conf` decimal (`96.123456`), duas páginas, `\r\n`, texto com tab, nível 5 em branco. Casos de erro do bloco inteiro: cabeçalho faltando ou trocado; coluna validada não numérica ou negativa; `page_num` fora da faixa; mais de 1 MiB por página. Casos de uma página só nil (a outra segue): sem nível 1; nível 1 repetido; nível 5 antes do nível 1; mais de 20.000 palavras.
-2. Real, pulado com `-short`: `RunOCRPaginasComCaixas` na fixture `scripts/bench/fixtures/escaneado.pdf` (bloco de 1 e de 2 páginas, se a fixture tiver; senão a mesma página em dois PDFs). Exige: textos iguais aos de `RunOCRPaginas`; `Caixas` não nil (pega a armadilha de `txt tsv` ignorados); tamanho do nível 1 a até 2 px de MediaBox × 150/72; cada linha não vazia do texto com `Fields` igual às palavras da linha do tsv.
+2. Real, pulado com `-short`: `RunOCRPaginasComCaixas` na fixture `scripts/bench/fixtures/escaneado.pdf` (bloco de 1 página; a fixture tem uma só, e o bloco de 2 páginas usa um PDF gerado no teste com `scripts/bench/pdfgen`, desvio aceito no plano). Exige: textos iguais aos de `RunOCRPaginas`; `Caixas` não nil (pega a armadilha de `txt tsv` ignorados); tamanho do nível 1 a até 2 px de MediaBox × 150/72; cada linha não vazia do texto com `Fields` igual às palavras da linha do tsv.
 3. Com um tesseract falso (costura do executável ou do runner, a escolher no plano): `saida.tsv` ausente dá `Caixas` nil e texto normal; `saida.txt` ausente dá erro.
 
 ### 7.2 `internal/etl`, geometria
@@ -242,7 +243,7 @@ Casos de tabela, cada um com a saída exata:
 Propriedade (gerador aleatório com semente fixa, mesmo estilo de `TestJuntar_NuncaPerdeLinhaNativa`): linhas nativas fictícias; o OCR de cada uma é uma cópia com defeitos sorteados (dígito trocado, dobra, palavra a menos, palavra a mais, caixa deslocada para fora da faixa); linhas só do OCR (o texto da "imagem") no meio. O oráculo tem o próprio cortador de pedaços e o próprio pareamento por força bruta (campos de até 6 pedaços, com o mesmo limite de dígitos de 3.7, contado depois da dobra, e dobra e dígito trocado só para pedaço do OCR com dígito) e não chama nada de `pdf_juncao.go` nem de `lingua.go`. Propriedades:
 
 - P1: cada ficha nativa, contada com repetição, aparece na saída pelo menos tantas vezes quanto no nativo;
-- P2: todo pedaço do OCR que some da saída (contagem no OCR maior que na saída, descontado o que a linha nativa trocada traz) tem um par distinto na linha nativa que entrou no lugar dele;
+- P2: todo pedaço do OCR que some da saída (contagem no OCR maior que na saída, descontado o que a linha nativa trocada traz) tem um par distinto na linha nativa que entrou no lugar dele (desvio aceito no plano: o oráculo confere pela união das linhas trocadas da página, por busca exata; os pares que a RBc declara, cada um com o índice da sua linha, precisam ser exatamente os pedaços tirados e consomem dos pedaços dessa linha);
 - P3: com `caixas` nil, a saída é a da R100m.
 - P4 (por linha): toda linha nativa que a R100m insere está na saída da RBc. A conta usa os índices (em `linhasNativas`) que `juntarPosicionalDetalhado` devolve (8.1): para cada índice `i` ausente na R100m (a linha que a R100m insere), `i` está entre as linhas trocadas ou entre as inseridas na RBc. Os índices não são aceitos sem conferência; o teste exige também:
   - (a) a presença na R100m, recalculada sobre o texto original do OCR pelo mesmo auxiliar que `juntarOCRComNativo` usa, é igual ao vetor devolvido. O auxiliar é o primeiro laço de `juntarOCRComNativo` (`pdf_juncao.go:172-177`), extraído para uma função não exportada que as duas chamam. A extração é refatoração pura, em commit próprio, com os testes atuais de `pdf_juncao_test.go` passando sem mudança antes e depois. Um teste curto do auxiliar confere duas coisas: ele devolve o vetor também quando nenhuma linha falta, caso em que `juntarOCRComNativo` retorna antes (`pdf_juncao.go:178-179`); e cada linha que ele marca `false` aparece na saída da R100m;
@@ -266,20 +267,25 @@ PDF montado no teste: uma imagem com texto fictício desenhado com `basicfont` (
 
 ### 8.1 Medidor
 
-`internal/etl/zz_rbc_medir_test.go`, fora do git (como o de 2026-11-22), ativo só com `EPROCIA_RBC_DIR`. Imprime só contagens e nomes de regra: nunca texto, nome de arquivo ou caminho. Para cada PDF dos ZIPs da pasta:
+Versionado, sem o prefixo `zz_` (mudança aceita na fase de plano; antes a spec previa um `zz_rbc_medir_test.go` fora do git). O `TestMedirRBc` fica em `internal/etl/rbc_medir_test.go`, com `//go:build medir` só nesse arquivo, e roda só com a tag e a variável `EPROCIA_RBC_DIR` (`go test -tags medir ./internal/etl -run TestMedirRBc -v -timeout 0`); o gate não usa a tag. Os auxiliares e os testes deles ficam em `internal/etl/rbc_medir_aux_test.go`, sem tag, para o gate compilá-los e rodá-los com dados sintéticos. O arquivo não tem dado real. A saída (`EPROCIA_RBC_SAIDA`, ou uma pasta em `os.TempDir()`) precisa ser absoluta e não pode ter `.git` (arquivo ou pasta) nem `go.mod` nela ou em nenhum ancestral; senão o teste falha. Durante a medição, o `slog` é descartado (salvos e restaurados `slog.Default()`, `log.Writer()` e `log.Flags()`, sem `t.Parallel`). Imprime só contagens e nomes de regra: nunca texto, nome de arquivo ou caminho. Para cada PDF dos ZIPs da pasta:
 
-1. `analisarPagina` com OCR ligado; ficam as páginas com `motivoImagemDescoberta`.
-2. OCR real com `RunOCRPaginasComCaixas`, em blocos como na produção; texto e tsv guardados num cache na pasta temporária da sessão (nunca no repositório), para repetir a junção sem refazer o OCR.
-3. Para cada página: saída da R100m (`juntarOCRComNativo`) e da RBc (`juntarPosicional`), e o tempo de cada uma (20 repetições).
+1. `analisarPagina` com OCR ligado; ficam as páginas com `motivoImagemDescoberta`, cada uma com a `ocrTask` que o `ParsePages` agendaria.
+2. OCR real com `RunOCRPaginasComCaixas`, em blocos como na produção; texto e tsv guardados num cache na pasta de saída (nunca no repositório), para repetir a junção sem refazer o OCR.
+3. Para cada página: saída da R100m e da RBc pelo mesmo caminho da produção (`conteudoAposOCRComCaixas`, sem caixas e com elas), que passa pela reserva de OCR em branco ou ilegível e pelo despacho por motivo, e o tempo de cada junção (20 repetições).
 4. Tempo de OCR: cada bloco pelo caminho de hoje (`RunOCRPaginas`, `stdout`) e pelo novo, 3 repetições alternando a ordem, mesmo modo (`normal`).
+5. Conferência com o pipeline: por ZIP, numa execução de `ProcessarEntrada` com a RBc ligada e o OCR servido do cache, o conteúdo de cada página da junção (pelo gancho `aoRegistrarPagina`, 5.3) tem de ser igual ao que o medidor calculou. Uma diferença conta como divergência e reprova (8.3).
 
-O medidor precisa que `juntarPosicional` exponha, só para ele, um resultado com: a razão da queda (enum); os índices (em `linhasNativas`) das linhas trocadas; os índices das linhas inseridas na RBc; a presença de cada linha na R100m sobre o texto original (o vetor que 3.9.2 já calcula); e, para cada pedaço do OCR tirado, o tipo do par (igual, dobra, dígito trocado), se tem dígito e, no dígito trocado, quantas posições diferem. Um `juntarPosicionalDetalhado` não exportado, que `juntarPosicional` chama, resolve sem custo na produção.
+O medidor precisa que `juntarPosicional` exponha, só para ele, um resultado com: a razão da queda (enum); os índices (em `linhasNativas`) das linhas trocadas; os índices das linhas inseridas na RBc; a presença de cada linha na R100m sobre o texto original (o vetor que 3.9.2 já calcula); e, para cada pedaço do OCR tirado, o tipo do par (igual, dobra, dígito trocado), se tem dígito, no dígito trocado quantas posições diferem, e o índice da linha nativa do par. Um `juntarPosicionalDetalhado` não exportado, que `juntarPosicional` chama, resolve sem custo na produção.
 
-Dados reais: o cache tem texto real de processo. Ao fim da medição, a sessão principal apaga o cache. O `zz_rbc_medir_test.go` é listado, antes de ser criado, no arquivo de exclusão que `git rev-parse --git-path info/exclude` devolve na worktree onde ele vai rodar (numa worktree, não é o `.git/info/exclude` da pasta dela), porque o hook `proteger-dados` bloqueia `.txt`, `.log`, `.zip` e `.pdf`, mas não `.go`.
+Dados reais: o cache e a pasta de trabalho têm texto real de processo. Ao fim da medição, a sessão principal apaga os dois.
+
+A linha de base (R100m) sai do medidor no commit que o cria, antes de qualquer mudança da RBc; depois da RBc, as contagens da R100m precisam dar os mesmos números (os tempos ficam fora dessa comparação).
+
+Desvios aceitos no plano (`docs/superpowers/plans/2026-12-01-rbc-juncao-posicional.md`, seção "Divergências") que mudam o que esta spec dizia: `geo` em `metricasPagina.geo` (4); `juntarComTrocadas` com 5 argumentos e 2 retornos e o gancho `aoRegistrarPagina` (5.3); o bloco de 2 páginas de 7.1.2 num PDF gerado; a P2 pela união das linhas trocadas, com os pares declarados (7.3); `sem caixas` e `tsv ilegível` num contador só (8.2).
 
 ### 8.2 Métricas (por regra, R100m e RBc, só contagens)
 
-- Páginas na junção; páginas em que a RBc agiu; quedas por razão (sem caixas, tsv ilegível, sem geo, rotação, UserUnit, caixa não reconhecida, linhas nativas desalinhadas, OCR desalinhado do tsv).
+- Páginas na junção; páginas em que a RBc agiu; quedas por razão (sem caixas e tsv ilegível num contador só, `queda.sem_caixas`, desvio aceito no plano porque `PaginaOCR` não diz por que `Caixas` é nil; sem geo, rotação, UserUnit, caixa não reconhecida, linhas nativas desalinhadas, OCR desalinhado do tsv).
 - Linhas nativas, palavras nativas, fichas nativas, fichas nativas com dígito.
 - **Palavra nativa** é todo pedaço (sequência de letras e dígitos de qualquer tamanho, em NFC, normalizado por `normalizarPalavra`). **Ficha** é como em `fichasDoTexto` (3 runas ou mais, ou com dígito); é a contagem de 2026-11-22.
 - **Item** é uma palavra (pedaço) ou uma ficha, conforme a contagem; tudo se conta **por página**. A perda de um item numa página é `max(0, ocorrências no nativo − ocorrências na saída)`, e o total é a soma sobre itens e páginas.
@@ -300,7 +306,7 @@ Obrigatórios (qualquer falha reprova):
 
 1. Preservação, pela decisão d2 do dono ("Por linha + fichas zero"): na RBc, fichas nativas perdidas = 0 (absoluto; inclui as com dígito), e o contador "linhas inseridas pela R100m que não saem inteiras na RBc" (8.2) = 0. As palavras nativas perdidas por pedaço e a comparação por (página, pedaço curto) com a R100m são informativas, não critério.
 2. Palavras do OCR tiradas sem par = 0.
-3. Texto do `.txt` igual ao do `stdout` em todos os blocos.
+3. Texto do `.txt` igual ao do `stdout` em todos os blocos, e nenhuma divergência entre o conteúdo das páginas da junção que sai do pipeline e o do medidor (8.1, passo 5).
 4. Tempo total de OCR dos blocos com tsv no máximo 3% acima do caminho de hoje, e tempo total por ZIP no máximo 3% acima do processamento sem a RBc (medianas das 3 repetições). Em 2026-11-27, os blocos ficaram em +0,9%.
 5. Ganho (Q4, decidida pelo dono): palavras repetidas pelo menos 10% abaixo da R100m e bytes das páginas da junção abaixo da R100m, sempre com os dois contadores do item 1 em zero. Em 2026-11-22, −36% e −4,7%.
 
