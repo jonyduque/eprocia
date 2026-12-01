@@ -1,10 +1,15 @@
 package etl
 
 import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"maps"
 	"os"
 	"path/filepath"
@@ -13,7 +18,12 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 	"unicode"
+
+	"eprocia/internal/models"
+	"eprocia/internal/ocr"
+	"eprocia/scripts/bench/pdfgen"
 )
 
 // Auxiliares do medidor da junção (rbc_medir_test.go, tag medir). Ficam sem
@@ -324,4 +334,386 @@ func TestMedidor_CacheEMediana(t *testing.T) {
 	if _, ok := textosDoCache(lido, []int{4}); ok {
 		t.Error("textosDoCache aceitou página ausente")
 	}
+}
+
+// paginaMedida é uma página da junção com a tarefa que o ParsePages agendaria.
+type paginaMedida struct {
+	pg     int
+	tarefa ocrTask
+}
+
+// medirZip lê os PDFs de um ZIP (cópia na pasta de trabalho) e mede as
+// páginas da junção de cada um.
+func medirZip(t *testing.T, ctx context.Context, r *relatorioMedicao, descarte *slog.Logger, saida, trabalho, copia string, nZip int, ocrPorPagina, juncaoPorPagina *[]float64) {
+	t.Helper()
+	arquivos, rc, err := LerEntrada([]string{copia})
+	if err != nil {
+		t.Fatalf("zip %d: LerEntrada falhou", nZip)
+	}
+	defer rc.Close()
+	for _, f := range arquivos {
+		if f.Extension != ".pdf" {
+			continue
+		}
+		r.somar("pdfs", 1)
+		dados, err := lerBytesDoc(f)
+		if err != nil {
+			r.somar("pdfs_recusados", 1)
+			continue
+		}
+		soma := sha256.Sum256(dados)
+		hash := hex.EncodeToString(soma[:])
+		paginas, ok := paginasDaJuncao(dados, descarte)
+		if !ok {
+			r.somar("pdfs_recusados", 1)
+			continue
+		}
+		if len(paginas) == 0 {
+			continue
+		}
+		caminho := filepath.Join(trabalho, hash+".pdf")
+		if err := os.WriteFile(caminho, dados, 0o644); err != nil {
+			t.Fatal("não deu para gravar o PDF de trabalho")
+		}
+		medirPDF(t, ctx, r, saida, hash, caminho, paginas, ocrPorPagina, juncaoPorPagina)
+	}
+}
+
+func lerBytesDoc(f models.ProcessFile) ([]byte, error) {
+	rd, err := f.Abrir()
+	if err != nil {
+		return nil, err
+	}
+	defer rd.Close()
+	return io.ReadAll(rd)
+}
+
+// paginasDaJuncao analisa cada página com o OCR ligado e fica com as que vão
+// ao OCR por motivoImagemDescoberta. false: a biblioteca recusou o PDF.
+func paginasDaJuncao(dados []byte, descarte *slog.Logger) ([]paginaMedida, bool) {
+	leitor, n, err := abrirLeitorPDF(bytes.NewReader(dados), int64(len(dados)), 0)
+	if err != nil {
+		return nil, false
+	}
+	pags, _, err := listarPaginas(leitor, n)
+	if err != nil {
+		return nil, false
+	}
+	var out []paginaMedida
+	for i, p := range pags {
+		an, err := analisarPagina(p, i+1, true, descarte)
+		if err != nil || !an.precisaOcr || an.motivo != motivoImagemDescoberta {
+			continue
+		}
+		out = append(out, paginaMedida{pg: i + 1, tarefa: tarefaDaAnalise(i+1, an)})
+	}
+	return out, true
+}
+
+// medirPDF faz o OCR das páginas da junção em blocos (cache ou tesseract) e
+// soma as contagens de cada página.
+func medirPDF(t *testing.T, ctx context.Context, r *relatorioMedicao, saida, hash, caminho string, paginas []paginaMedida, ocrPorPagina, juncaoPorPagina *[]float64) {
+	t.Helper()
+	cache := lerCacheOCR(saida, hash)
+	mudou := false
+	for bloco := range slices.Chunk(paginas, maxPaginasBlocoOCR) {
+		nums := make([]int, len(bloco))
+		for i, p := range bloco {
+			nums[i] = p.pg
+		}
+		textos, cheio := textosDoCache(cache, nums)
+		var tempos []float64
+		falhou := false
+		for range 3 {
+			ini := time.Now()
+			got, err := ocrMedidor(ctx, caminho, nums, "normal", nil)
+			ms := float64(time.Since(ini).Microseconds()) / 1000
+			if err != nil {
+				falhou = true
+				break
+			}
+			tempos = append(tempos, ms)
+			if !cheio {
+				textos, cheio = got, true
+				for i, pg := range nums {
+					cache[pg] = entradaCacheOCR{Versao: versaoCacheRBc, TextoStdout: got[i]}
+				}
+				mudou = true
+			}
+		}
+		if falhou || !cheio {
+			r.somar("ocr.blocos_erro", 1)
+			r.somar("ocr.paginas_erro", float64(len(nums)))
+			continue
+		}
+		m := mediana(tempos)
+		r.somar("ocr.stdout_ms_total", m)
+		for range nums {
+			*ocrPorPagina = append(*ocrPorPagina, m/float64(len(nums)))
+		}
+		for i, p := range bloco {
+			medirPaginaJuncao(r, p.tarefa, textos[i], juncaoPorPagina)
+		}
+	}
+	if mudou {
+		if err := gravarCacheOCR(saida, hash, cache); err != nil {
+			t.Fatal("não deu para gravar o cache do OCR")
+		}
+	}
+}
+
+// medirPaginaJuncao soma as contagens de 8.2 que não dependem da RBc. Perda e
+// repetição se contam na página.
+func medirPaginaJuncao(r *relatorioMedicao, tarefa ocrTask, texto string, juncaoPorPagina *[]float64) {
+	r.somar("paginas_juncao", 1)
+	nativo := tarefa.fallback
+	saidaR100m, _ := conteudoAposOCR(tarefa, texto)
+	reserva := nativo != "" && (strings.TrimSpace(texto) == "" || textoIlegivel(texto))
+	if reserva {
+		r.somar("paginas_reserva", 1)
+	}
+
+	nat := linhasNativas(nativo)
+	r.somar("linhas_nativas", float64(len(nat)))
+	pedNat, pedOCR, pedSaida := pedacosMedidor(nativo), pedacosMedidor(texto), pedacosMedidor(saidaR100m)
+	fichNat, fichSaida := fichasDoTexto(emNFC(nativo)), fichasDoTexto(emNFC(saidaR100m))
+	digNat, digSaida := comDigito(fichNat), comDigito(fichSaida)
+	r.somar("palavras_nativas", float64(len(pedNat)))
+	r.somar("fichas_nativas", float64(len(fichNat)))
+	r.somar("fichas_nativas_digito", float64(len(digNat)))
+	r.somar("r100m.palavras_perdidas", float64(perdidos(pedNat, pedSaida)))
+	r.somar("r100m.fichas_perdidas", float64(perdidos(fichNat, fichSaida)))
+	r.somar("r100m.fichas_digito_perdidas", float64(perdidos(digNat, digSaida)))
+	r.somar("r100m.palavras_repetidas", float64(repetidas(pedNat, pedOCR, pedSaida)))
+	r.somar("r100m.bytes", float64(len(saidaR100m)))
+
+	// Só a página que passa por juntarOCRComNativo tem linhas inseridas e
+	// tempo de junção; a reserva devolve o nativo antes.
+	if reserva || nativo == "" {
+		return
+	}
+	natNFC := make([]string, len(nat))
+	for i, l := range nat {
+		natNFC[i] = emNFC(l)
+	}
+	inseridas := 0
+	for _, p := range presencaR100m(natNFC, emNFC(texto)) {
+		if !p {
+			inseridas++
+		}
+	}
+	r.somar("r100m.linhas_inseridas", float64(inseridas))
+
+	tempos := nsPorExecucao(20, func() { _ = juntarOCRComNativo(texto, nativo, tarefa.linhasAcima) })
+	*juncaoPorPagina = append(*juncaoPorPagina, mediana(tempos))
+}
+
+// comDigito: as fichas que têm algum dígito.
+func comDigito(fichas []string) []string {
+	var out []string
+	for _, f := range fichas {
+		if strings.IndexFunc(f, unicode.IsDigit) >= 0 {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// ocrMedidor é o OCR do medidor; os testes trocam por um falso.
+var ocrMedidor = ocr.RunOCRPaginas
+
+// novoRelatorioMedicao começa com todas as chaves de chavesMedidorR100m em 0,
+// para uma contagem que nunca aconteceu sair como 0 e não sumir.
+func novoRelatorioMedicao() relatorioMedicao {
+	var r relatorioMedicao
+	for _, k := range chavesMedidorR100m {
+		r.somar(k, 0)
+	}
+	return r
+}
+
+// somarMediana grava a mediana de v em chave só quando há valores: sem
+// valores (nenhuma página medida), a chave não sai no relatório.
+func somarMediana(r *relatorioMedicao, chave string, v []float64) {
+	if len(v) == 0 {
+		return
+	}
+	r.somar(chave, mediana(v))
+}
+
+// Todas as chaves de contagem saem, com 0 quando nada foi somado; as medianas
+// só saem quando há valores.
+func TestRelatorioMedicao_ChavesZeradas(t *testing.T) {
+	r := novoRelatorioMedicao()
+	var b strings.Builder
+	if err := r.escrever(&b); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range chavesMedidorR100m {
+		if !strings.Contains(b.String(), k+"\t0\n") {
+			t.Errorf("chave %q fora do relatório zerado %q", k, b.String())
+		}
+	}
+	if strings.Contains(b.String(), "mediana") {
+		t.Errorf("mediana sem valores saiu no relatório: %q", b.String())
+	}
+	somarMediana(&r, "ocr.stdout_ms_mediana_por_pagina", nil)
+	if _, ok := r.valores["ocr.stdout_ms_mediana_por_pagina"]; ok {
+		t.Error("somarMediana sem valores gravou a chave")
+	}
+	somarMediana(&r, "ocr.stdout_ms_mediana_por_pagina", []float64{1, 3})
+	if v := r.valores["ocr.stdout_ms_mediana_por_pagina"]; v != 2 {
+		t.Errorf("somarMediana = %v, quero 2", v)
+	}
+}
+
+// Um bloco com erro de OCR conta o bloco e as páginas dele.
+func TestMedirPDF_BlocoComErro(t *testing.T) {
+	antigo := ocrMedidor
+	t.Cleanup(func() { ocrMedidor = antigo })
+	ocrMedidor = func(context.Context, string, []int, string, func(int)) ([]string, error) {
+		return nil, errors.New("falso")
+	}
+	var paginas []paginaMedida
+	for pg := 1; pg <= maxPaginasBlocoOCR+5; pg++ {
+		paginas = append(paginas, paginaMedida{pg: pg, tarefa: ocrTask{pageNum: pg, fallback: "FULANO DE TAL", motivo: motivoImagemDescoberta}})
+	}
+	r := novoRelatorioMedicao()
+	var ocrPorPagina, juncaoPorPagina []float64
+	medirPDF(t, context.Background(), &r, t.TempDir(), "ab", "inexistente.pdf", paginas, &ocrPorPagina, &juncaoPorPagina)
+	if r.valores["ocr.blocos_erro"] != 2 || r.valores["ocr.paginas_erro"] != float64(len(paginas)) {
+		t.Errorf("blocos_erro = %v, paginas_erro = %v; quero 2 e %d", r.valores["ocr.blocos_erro"], r.valores["ocr.paginas_erro"], len(paginas))
+	}
+	if r.valores["paginas_juncao"] != 0 || len(ocrPorPagina) != 0 {
+		t.Errorf("páginas de bloco com erro entraram nas contagens: %v", r.valores)
+	}
+}
+
+// pdfJuncaoSintetico: uma página com imagem de texto legível (pdfgen) no alto,
+// sem texto perto, e uma legenda nativa embaixo: vai ao OCR por
+// motivoImagemDescoberta.
+func pdfJuncaoSintetico() []byte {
+	p := pdfgen.ScannedPage(pdfgen.Text(30, 0))
+	p.Content += "\n" + legendaEmbaixo()
+	return pdfgen.Document([]pdfgen.Page{p})
+}
+
+// Autoteste do medidor (passos 4 a 7) com o OCR real, num ZIP sintético.
+func TestMedidor_PontaAPontaOCRReal(t *testing.T) {
+	if testing.Short() {
+		t.Skip("roda o OCR real")
+	}
+	dir := t.TempDir()
+	copia := filepath.Join(dir, "zip-1.zip")
+	zipDados := pdfgen.Zip([]pdfgen.Entry{{Name: "Evento 1 - DOC1.pdf", Data: pdfJuncaoSintetico()}})
+	if err := os.WriteFile(copia, zipDados, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	saida := t.TempDir()
+	descarte := slog.New(slog.DiscardHandler)
+	ctx := context.Background()
+
+	r := novoRelatorioMedicao()
+	var ocrPorPagina, juncaoPorPagina []float64
+	medirZip(t, ctx, &r, descarte, saida, dir, copia, 1, &ocrPorPagina, &juncaoPorPagina)
+	if r.valores["pdfs"] != 1 || r.valores["pdfs_recusados"] != 0 {
+		t.Fatalf("pdfs = %v, recusados = %v", r.valores["pdfs"], r.valores["pdfs_recusados"])
+	}
+	if r.valores["paginas_juncao"] != 1 || r.valores["ocr.blocos_erro"] != 0 {
+		t.Fatalf("paginas_juncao = %v, blocos_erro = %v; quero 1 e 0", r.valores["paginas_juncao"], r.valores["ocr.blocos_erro"])
+	}
+	if r.valores["paginas_reserva"] != 0 || len(juncaoPorPagina) != 1 || len(ocrPorPagina) != 1 || mediana(ocrPorPagina) <= 0 || mediana(juncaoPorPagina) <= 0 {
+		t.Fatalf("reserva = %v, junção %v, OCR %v: a página precisa passar pela junção com tempos medidos", r.valores["paginas_reserva"], juncaoPorPagina, ocrPorPagina)
+	}
+	if r.valores["linhas_nativas"] == 0 || r.valores["r100m.bytes"] == 0 {
+		t.Errorf("contagens vazias: %v", r.valores)
+	}
+
+	// O cache foi gravado com o texto do OCR, na versão atual.
+	soma := sha256.Sum256(pdfJuncaoSintetico())
+	hash := hex.EncodeToString(soma[:])
+	cache := lerCacheOCR(saida, hash)
+	e, ok := cache[1]
+	if !ok || e.Versao != versaoCacheRBc || !strings.Contains(strings.ToUpper(e.TextoStdout), "PROCESSO") {
+		t.Fatalf("cache da página 1 = %+v, %v; quero o texto do OCR", e, ok)
+	}
+
+	// E é lido de volta: com um texto marcado no cache, a contagem sai dele.
+	marca := "FULANO DE TAL CONFORME CACHE 5000000-00.2026.8.26.0001"
+	cache[1] = entradaCacheOCR{Versao: versaoCacheRBc, TextoStdout: marca}
+	if err := gravarCacheOCR(saida, hash, cache); err != nil {
+		t.Fatal(err)
+	}
+	r2 := novoRelatorioMedicao()
+	ocrPorPagina, juncaoPorPagina = nil, nil
+	medirZip(t, ctx, &r2, descarte, saida, dir, copia, 1, &ocrPorPagina, &juncaoPorPagina)
+	paginas, _ := paginasDaJuncao(pdfJuncaoSintetico(), descarte)
+	if len(paginas) != 1 {
+		t.Fatalf("%d páginas da junção, quero 1", len(paginas))
+	}
+	quero, _ := conteudoAposOCR(paginas[0].tarefa, marca)
+	if r2.valores["r100m.bytes"] != float64(len(quero)) {
+		t.Errorf("r100m.bytes = %v com o cache marcado, quero %d", r2.valores["r100m.bytes"], len(quero))
+	}
+	if len(ocrPorPagina) != 1 || mediana(ocrPorPagina) <= 0 {
+		t.Errorf("com o cache cheio o tempo do OCR não foi refeito: %v", ocrPorPagina)
+	}
+}
+
+// chavesMedidorR100m são as contagens da linha de base, todas gravadas (com 0
+// quando nada foi somado). As medianas não entram: só saem com valores.
+var chavesMedidorR100m = []string{
+	"zips", "pdfs", "pdfs_recusados", "paginas_juncao", "paginas_reserva",
+	"linhas_nativas", "palavras_nativas", "fichas_nativas", "fichas_nativas_digito",
+	"r100m.palavras_perdidas", "r100m.fichas_perdidas", "r100m.fichas_digito_perdidas",
+	"r100m.linhas_inseridas", "r100m.palavras_repetidas", "r100m.bytes",
+	"ocr.stdout_ms_total", "ocr.blocos_erro", "ocr.paginas_erro", "zip.sem_rbc_ms_total",
+}
+
+// nsPorExecucao devolve reps medidas, em ns por execução de f. O relógio
+// monotônico do Go no Windows anda em passos grossos (o tick do sistema), e uma
+// junção sozinha cabe dentro de um passo e mede 0. Cada medida roda f n vezes,
+// com n dobrado até a primeira rodada levar ao menos minTempoMedida, e divide
+// o tempo por n.
+func nsPorExecucao(reps int, f func()) []float64 {
+	const minTempoMedida = 20 * time.Millisecond
+	n := 1
+	for n < 1<<20 {
+		ini := time.Now()
+		for range n {
+			f()
+		}
+		if time.Since(ini) >= minTempoMedida {
+			break
+		}
+		n *= 2
+	}
+	v := make([]float64, reps)
+	for i := range v {
+		ini := time.Now()
+		for range n {
+			f()
+		}
+		v[i] = float64(time.Since(ini).Nanoseconds()) / float64(n)
+	}
+	return v
+}
+
+// Uma execução curta mede mais que 0 ns mesmo com o relógio grosso do Windows.
+func TestNsPorExecucao(t *testing.T) {
+	soma := 0
+	v := nsPorExecucao(20, func() {
+		for i := range 50 {
+			soma += i
+		}
+	})
+	if len(v) != 20 {
+		t.Fatalf("%d medidas, quero 20", len(v))
+	}
+	for _, x := range v {
+		if x <= 0 {
+			t.Fatalf("medida %v, quero > 0 (todas: %v)", x, v)
+		}
+	}
+	_ = soma
 }
