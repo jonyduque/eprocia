@@ -1,6 +1,7 @@
 package etl
 
 import (
+	"slices"
 	"strings"
 	"unicode"
 
@@ -144,6 +145,19 @@ func linhaNativaPresente(linha string, fichas []string, noOCR, consumido map[str
 	return true
 }
 
+// presencaR100m diz, na ordem das linhas nativas (já em NFC), se cada uma conta
+// como presente no texto do OCR (em NFC) pela R100m: linhaNativaPresente com
+// contagem e consumo próprios, na ordem das linhas.
+func presencaR100m(natNFC []string, ocrNFC string) []bool {
+	noOCR := contarFichas(fichasDoTexto(ocrNFC))
+	consumido := make(map[string]int)
+	presente := make([]bool, len(natNFC))
+	for i, l := range natNFC {
+		presente[i] = linhaNativaPresente(l, fichasDoTexto(l), noOCR, consumido, ocrNFC)
+	}
+	return presente
+}
+
 // juntarOCRComNativo devolve o texto do OCR com as linhas de nativo que o OCR
 // não trouxe encaixadas na ordem da página: junto da linha do OCR que casa com
 // a linha nativa vizinha, ou, sem vizinha, antes do texto do OCR (linha acima
@@ -163,19 +177,14 @@ func juntarOCRComNativo(ocrText, nativo string, linhasAcima int) string {
 		return ocrText
 	}
 	ocrNFC := emNFC(ocrText)
-	noOCR := contarFichas(fichasDoTexto(ocrNFC))
-	consumido := make(map[string]int)
 	natNFC := make([]string, len(nat))
 	palavrasNat := make([][]string, len(nat))
-	presente := make([]bool, len(nat))
-	faltando := false
 	for i, l := range nat {
 		natNFC[i] = emNFC(l)
 		palavrasNat[i] = palavrasDoTexto(natNFC[i])
-		presente[i] = linhaNativaPresente(natNFC[i], fichasDoTexto(natNFC[i]), noOCR, consumido, ocrNFC)
-		faltando = faltando || !presente[i]
 	}
-	if !faltando {
+	presente := presencaR100m(natNFC, ocrNFC)
+	if !slices.Contains(presente, false) {
 		return ocrText
 	}
 
