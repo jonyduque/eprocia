@@ -377,12 +377,7 @@ func (s *separadorPaginas) String() string {
 // uma vez por imagem, assim que o texto dela termina de chegar. paginas é o
 // número de imagens, que define o prazo de cada execução do tesseract.
 func (f ferramentas) reconhecer(ctx context.Context, dir, entrada string, paginas int, aoConcluir func(i int)) (string, error) {
-	env := append(os.Environ(),
-		"PATH="+f.tessDir+";"+os.Getenv("PATH"),
-		"TESSDATA_PREFIX="+f.tessdata,
-		"OMP_NUM_THREADS=1",
-		"OMP_THREAD_LIMIT=1",
-	)
+	env := f.ambienteTesseract()
 	// O fallback refaz as imagens que a primeira tentativa já avisou.
 	avisadas := 0
 	avisar := func(i int) {
@@ -419,16 +414,7 @@ func (f ferramentas) reconhecer(ctx context.Context, dir, entrada string, pagina
 		return "", fmt.Errorf("falha no tesseract embutido: %w", err)
 	}
 	if err != nil {
-		// Este erro não sobe ao etl (o fallback o substitui): o código de
-		// saída e o stderr só chegam ao log por esta linha.
-		attrs := []any{"erro", err}
-		if ep, ok := errors.AsType[*ErroProcesso](err); ok {
-			attrs = append(attrs, "codigo_saida", ep.Codigo)
-			if ep.Stderr != "" {
-				attrs = append(attrs, "stderr", ep.Stderr)
-			}
-		}
-		lg.Warn("tesseract em português falhou; tentando o modelo padrão", attrs...)
+		avisarFalhaPortugues(lg, err)
 		texto, err = rodar("--dpi", dpiRender)
 		if err != nil {
 			lg.Debug("tesseract com o modelo padrão falhou", "erro", err)
@@ -436,6 +422,31 @@ func (f ferramentas) reconhecer(ctx context.Context, dir, entrada string, pagina
 		}
 	}
 	return texto, nil
+}
+
+// ambienteTesseract é o ambiente de toda execução do tesseract: as DLLs pelo
+// PATH, o tessdata do modo e uma thread só (o paralelismo é por processo).
+func (f ferramentas) ambienteTesseract() []string {
+	return append(os.Environ(),
+		"PATH="+f.tessDir+";"+os.Getenv("PATH"),
+		"TESSDATA_PREFIX="+f.tessdata,
+		"OMP_NUM_THREADS=1",
+		"OMP_THREAD_LIMIT=1",
+	)
+}
+
+// avisarFalhaPortugues registra a falha do modelo português antes da tentativa
+// com o modelo padrão. Este erro não sobe ao etl (o fallback o substitui): o
+// código de saída e o stderr só chegam ao log por esta linha.
+func avisarFalhaPortugues(lg *slog.Logger, err error) {
+	attrs := []any{"erro", err}
+	if ep, ok := errors.AsType[*ErroProcesso](err); ok {
+		attrs = append(attrs, "codigo_saida", ep.Codigo)
+		if ep.Stderr != "" {
+			attrs = append(attrs, "stderr", ep.Stderr)
+		}
+	}
+	lg.Warn("tesseract em português falhou; tentando o modelo padrão", attrs...)
 }
 
 // RunOCR faz o OCR de uma página do PDF no modo pedido (fast, normal ou best).
@@ -475,27 +486,65 @@ func ocrPaginas(ctx context.Context, pdfPath string, paginas []int, mode string,
 		os.RemoveAll(tempDir)
 	}()
 
+	entrada, err := f.prepararEntrada(ctx, pdfPath, tempDir, paginas)
+	if err != nil {
+		return nil, err
+	}
+	var avisar func(i int)
+	if aoConcluir != nil {
+		avisar = func(i int) {
+			if i < len(paginas) {
+				aoConcluir(paginas[i])
+			}
+		}
+	}
+	texto, err := f.reconhecer(ctx, tempDir, entrada, len(paginas), avisar)
+	if err != nil {
+		return nil, err
+	}
+	lg.Debug("OCR concluído", "caracteres", len(texto))
+	return separarPaginas(texto, len(paginas))
+}
+
+// separarPaginas corta o texto do tesseract numa parte por imagem. O tesseract
+// separa o texto de cada imagem da lista com \f, sem separador depois da
+// última, como na saída de uma imagem só.
+func separarPaginas(texto string, imagens int) ([]string, error) {
+	if imagens == 1 {
+		return []string{texto}, nil
+	}
+	partes := strings.Split(texto, "\f")
+	if len(partes) != imagens {
+		return nil, fmt.Errorf("o tesseract devolveu %d páginas para %d imagens", len(partes), imagens)
+	}
+	return partes, nil
+}
+
+// prepararEntrada renderiza em dir as páginas pedidas e devolve a entrada do
+// tesseract, relativa a dir: a imagem, com uma página, ou lista.txt, com uma
+// imagem por linha na ordem de paginas.
+func (f ferramentas) prepararEntrada(ctx context.Context, pdfPath, dir string, paginas []int) (string, error) {
 	ordenadas := slices.Clone(paginas)
 	slices.Sort(ordenadas)
 	if len(slices.Compact(ordenadas)) != len(paginas) {
-		return nil, fmt.Errorf("páginas repetidas no pedido de OCR: %v", paginas)
+		return "", fmt.Errorf("páginas repetidas no pedido de OCR: %v", paginas)
 	}
 	for i := 0; i < len(ordenadas); {
 		j := i
 		for j+1 < len(ordenadas) && ordenadas[j+1] == ordenadas[j]+1 {
 			j++
 		}
-		if err := f.renderizar(ctx, pdfPath, tempDir, ordenadas[i], ordenadas[j]); err != nil {
-			return nil, err
+		if err := f.renderizar(ctx, pdfPath, dir, ordenadas[i], ordenadas[j]); err != nil {
+			return "", err
 		}
 		i = j + 1
 	}
 
 	// O pdftoppm completa o número com zeros conforme o total de páginas do
 	// PDF (p-1.pgm, p-01.pgm...), então o nome é lido de volta do diretório.
-	entradas, err := os.ReadDir(tempDir)
+	entradas, err := os.ReadDir(dir)
 	if err != nil {
-		return nil, fmt.Errorf("falha ao ler a pasta temporária do OCR: %w", err)
+		return "", fmt.Errorf("falha ao ler a pasta temporária do OCR: %w", err)
 	}
 	porPagina := make(map[int]string, len(entradas))
 	for _, e := range entradas {
@@ -510,40 +559,17 @@ func ocrPaginas(ctx context.Context, pdfPath string, paginas []int, mode string,
 	for i, p := range paginas {
 		nome, ok := porPagina[p]
 		if !ok {
-			return nil, fmt.Errorf("imagem da página %d não encontrada na pasta temporária do OCR", p)
+			return "", fmt.Errorf("imagem da página %d não encontrada na pasta temporária do OCR", p)
 		}
 		nomes[i] = nome
 	}
 
-	entrada := nomes[0]
-	if len(nomes) > 1 {
-		entrada = "lista.txt"
-		if err := os.WriteFile(filepath.Join(tempDir, entrada), []byte(strings.Join(nomes, "\n")+"\n"), 0644); err != nil {
-			return nil, fmt.Errorf("falha ao gravar a lista de imagens do OCR: %w", err)
-		}
-	}
-	var avisar func(i int)
-	if aoConcluir != nil {
-		avisar = func(i int) {
-			if i < len(paginas) {
-				aoConcluir(paginas[i])
-			}
-		}
-	}
-	texto, err := f.reconhecer(ctx, tempDir, entrada, len(nomes), avisar)
-	if err != nil {
-		return nil, err
-	}
-	lg.Debug("OCR concluído", "caracteres", len(texto))
 	if len(nomes) == 1 {
-		return []string{texto}, nil
+		return nomes[0], nil
 	}
-
-	// O tesseract separa o texto de cada imagem da lista com \f, sem
-	// separador depois da última, como na saída de uma imagem só.
-	partes := strings.Split(texto, "\f")
-	if len(partes) != len(nomes) {
-		return nil, fmt.Errorf("o tesseract devolveu %d páginas para %d imagens", len(partes), len(nomes))
+	entrada := "lista.txt"
+	if err := os.WriteFile(filepath.Join(dir, entrada), []byte(strings.Join(nomes, "\n")+"\n"), 0644); err != nil {
+		return "", fmt.Errorf("falha ao gravar a lista de imagens do OCR: %w", err)
 	}
-	return partes, nil
+	return entrada, nil
 }

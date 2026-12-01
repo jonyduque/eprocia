@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -37,6 +39,9 @@ func TestMain(m *testing.M) {
 		os.Stdout.Write(bytes.Repeat([]byte("x"), q))
 		os.Exit(0)
 	}
+	if modo := os.Getenv("EPROCIA_TESTE_TESS_CAIXAS"); modo != "" {
+		os.Exit(tesseractComCaixasFalso(modo))
+	}
 	// Defesa contra cascata: um filho sem modo conhecido não roda a suíte
 	// (que copiaria o binário de novo).
 	if os.Getenv("EPROCIA_TESTE_FILHO") != "" {
@@ -44,4 +49,65 @@ func TestMain(m *testing.M) {
 		os.Exit(2)
 	}
 	os.Exit(m.Run())
+}
+
+// tesseractComCaixasFalso faz o papel do tesseract chamado por
+// reconhecerComCaixas (`<entrada> saida ...`, na pasta do bloco): grava os
+// argumentos em saida.args e os arquivos de saída que o modo pede. Devolve o
+// código de saída.
+func tesseractComCaixasFalso(modo string) int {
+	if len(os.Args) < 3 {
+		return 2
+	}
+	base := os.Args[2]
+	if os.WriteFile(base+".args", []byte(strings.Join(os.Args[1:], "\n")), 0o644) != nil {
+		return 3
+	}
+	tsv := cabecalhoTSV + "\n" +
+		"1\t1\t0\t0\t0\t0\t0\t0\t1240\t1754\t-1\t\n" +
+		"5\t1\t1\t1\t1\t1\t100\t200\t120\t40\t96.5\tlinha\n"
+	gravar := func(ext, conteudo string) bool {
+		return os.WriteFile(base+ext, []byte(conteudo), 0o644) == nil
+	}
+	ok := func() int {
+		if !gravar(".txt", "linha um\n") || !gravar(".tsv", tsv) {
+			return 3
+		}
+		return 0
+	}
+	switch modo {
+	case "ok":
+		return ok()
+	case "sem_tsv":
+		if !gravar(".txt", "linha um\n") {
+			return 3
+		}
+		return 0
+	case "tsv_ruim":
+		if !gravar(".txt", "linha um\n") || !gravar(".tsv", "lixo\n") {
+			return 3
+		}
+		return 0
+	case "sem_txt":
+		if !gravar(".tsv", tsv) {
+			return 3
+		}
+		return 0
+	case "por_falha":
+		if slices.Contains(os.Args[1:], "-l") {
+			gravar(".txt", "parcial")
+			return 1
+		}
+		if _, err := os.Stat(base + ".txt"); err == nil {
+			return 4
+		}
+		return ok()
+	case "duas_partes_erradas":
+		if !gravar(".txt", "um") || !gravar(".tsv", tsv) {
+			return 3
+		}
+		return 0
+	}
+	fmt.Fprintln(os.Stderr, "modo desconhecido do tesseract falso:", modo)
+	return 2
 }
