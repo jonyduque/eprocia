@@ -83,8 +83,10 @@ Os pedaços são as sequências de letras e dígitos de **qualquer tamanho**, em
 Um pedaço do OCR `o` faz par com um pedaço nativo `n` quando:
 
 - **igual:** `o == n`;
-- **igual pela dobra:** depois de trocar, nos dois lados, `o→0`, `i→1`, `l→1`, `s→5`, `b→8`, `z→2`, ficam iguais;
-- **dígito trocado:** mesmo número de runas, cada um com pelo menos um dígito, em cada posição as runas são iguais pela dobra ou são ambas dígitos, e **o número de posições que diferem não passa do limite**: `max(1, ⌊D/2⌋)`, em que `D` é o número de posições em que os dois lados têm dígito (Q2, decidida). Os pedaços são cortados na pontuação, então `05/11/2025` contra `06/11/2025` compara `05` com `06` (`D = 2`, limite 1, 1 diferença): faz par. `2025` contra `1999` (`D = 4`, limite 2, 3 diferenças): não faz par. `2025` contra `2026`: faz par. Sem o limite, qualquer número do mesmo tamanho casaria com qualquer outro.
+- **igual pela dobra:** só quando `o` é ficha (3 runas ou mais, ou com dígito); depois de trocar, nos dois lados, `o→0`, `i→1`, `l→1`, `s→5`, `b→8`, `z→2`, ficam iguais;
+- **dígito trocado:** só quando `o` é ficha. Tudo se conta **depois da dobra** nos dois lados: mesmo número de runas, cada um com pelo menos um dígito, em cada posição as runas são iguais ou são ambas dígitos, e **o número de posições que diferem não passa do limite** `max(1, ⌊D/2⌋)`, em que `D` é o número de posições em que os dois lados têm dígito (Q2, decidida). Os pedaços são cortados na pontuação, então `05/11/2025` contra `06/11/2025` compara `05` com `06` (`D = 2`, limite 1, 1 diferença): faz par. `2025` contra `1999` (`D = 4`, limite 2, 4 diferenças): não faz par. `2025` contra `2026`: faz par. `2O25` contra `2026`: depois da dobra, `2025` contra `2026` (`D = 4`, limite 2, 1 diferença): faz par. Sem o limite, qualquer número do mesmo tamanho casaria com qualquer outro.
+
+Pedaço curto só de letras (`o`, `lo`, `de`) faz par só por igualdade. Com a dobra, o `o` ou o `lo` do OCR virariam `0` ou `10` e fariam par com um número nativo; uma palavra de uma ou duas letras lida pelo OCR sairia por um par fraco demais para dizer que os dois são a mesma coisa. Fichas são o que a R100m protege por construção; fora delas, só a igualdade vale.
 
 O pareamento consome: cada pedaço nativo serve a um só pedaço do OCR. A ordem é fixa, para o resultado ser determinístico: primeiro todos os pares iguais, depois os da dobra, depois os de dígito trocado; em cada etapa, os pedaços do OCR na ordem do campo, cada um com o primeiro pedaço nativo livre que serve. Sobrar pedaço do OCR sem par impede a troca. Sobrar pedaço nativo sem par não impede: é o que o OCR não leu e a linha nativa traz de volta.
 
@@ -99,10 +101,16 @@ Exceção: texto nativo invisível (modo de renderização `Tr 3`, típico da ca
 ### 3.9 A troca e o resto da página
 
 1. Na linha do texto do OCR que corresponde à linha do tsv do campo (pela pré-condição 6), a linha é remontada assim: as palavras da linha (`strings.Fields`, pela pré-condição 6 iguais às do tsv) que vêm antes do campo, a linha nativa e as palavras que vêm depois, unidas por um espaço simples. A linha nativa entra como `linhasNativas` a devolve: o texto original (sem NFC), sem espaços nas pontas. Exemplo exato: linha do OCR `Fls. 12 assinado em 06/11/2025 por`, campo `assinado em 06/11/2025`, linha nativa `  assinado em 05/11/2025 ` dá `Fls. 12 assinado em 05/11/2025 por`. Duas linhas nativas na mesma linha do OCR, com campos disjuntos, trocam as duas, cada uma no seu lugar. As demais linhas do OCR, as vazias e a ordem ficam como estão.
-2. O texto resultante passa pela R100m com as linhas trocadas marcadas como presentes e com as fichas delas já consumidas antes do laço (`consumido` começa com elas). A âncora, as quatro regras de colocação e `linhasAcima` não mudam.
+2. O texto resultante passa pela R100m com as linhas trocadas marcadas como presentes e com as fichas delas já consumidas antes do laço (`consumido` começa com elas). **Uma linha não trocada só conta como presente se também conta como presente na R100m sobre o texto original do OCR** (a presença da R100m é calculada antes, na mesma página); a que a R100m inseria continua inserida. A âncora, as quatro regras de colocação e `linhasAcima` não mudam. (Regra acrescentada na rodada 2 para fechar o caminho do caso 17 de 7.3; **para revisão do orquestrador**.)
 3. **Inserção induzida pela troca.** Uma linha nativa `L2` que na R100m contava como presente graças às fichas do campo trocado (`L2` repete palavras de `L`) perde essas ocorrências: elas saíram com o campo, e as da linha nativa de `L` já estão consumidas. `L2` passa a ser inserida. Há repetição, não perda: as fichas de `L2` estão na linha inserida. Um caso de tabela (7.3, caso 13) fixa isso, e a medição conta essas inserções (8.2).
 
-Por construção, a RBc não perde ficha nativa: a linha trocada está na saída por inteiro; a linha presente da R100m tem ocorrências próprias no texto, que vai inteiro para a saída; a linha ausente é inserida. E não perde palavra do OCR sem par: só sai o que o pareamento de 3.7 explicou.
+4. **Por que a regra do item 2.** Sem ela, a troca pode liberar uma ocorrência que a R100m dava a outra linha. Exemplo (caso 17): nativo `Processo 2025` (`L`) e `Ano 2025 de` (`L4`); OCR `Processo 2O25` na faixa de `L` e `Ano 2025` fora de qualquer faixa. Na R100m, `L` é presente e consome o único `2025` (o da segunda linha), `L4` falta e é inserida: o `de` está na saída. Na RBc, `2O25` faz par pela dobra, `L` é trocada com as fichas dela já consumidas, e o `2025` da segunda linha fica livre: `L4` passaria a contar como presente pelas fichas (`ano`, `2025`) e o `de`, que não é ficha, sumiria. A R100m não perdia esse pedaço; a RBc perderia. Com a regra, `L4` continua inserida.
+
+**Fichas, por construção.** A RBc não perde ficha nativa: a linha trocada está na saída por inteiro; a linha presente tem ocorrências próprias no texto modificado, que vai inteiro para a saída; a linha ausente é inserida.
+
+**Pedaços, por comparação com a R100m.** Para pedaços que não são fichas (curtos só de letras), não há prova por construção: nem a R100m os protege. A garantia é não perder mais que a R100m, por página e por pedaço. O argumento: com a regra do item 2, toda linha que a R100m inseria sai inteira na RBc (trocada ou inserida); o pedaço curto do OCR só sai do campo por igualdade com um pedaço da linha nativa que entra no lugar; então a contagem de cada pedaço curto na saída da RBc é pelo menos a da R100m. O teste de propriedade (P4, 7.3) e a medição (8.3.1) conferem isso.
+
+**OCR.** A RBc não perde palavra do OCR sem par: só sai o que o pareamento de 3.7 explicou.
 
 ## 4. Posição do texto nativo: o que existe e o que falta
 
@@ -212,7 +220,7 @@ Casos de tabela, cada um com a saída exata:
 
 1. Campo idêntico à linha nativa: a linha nativa substitui o campo e não aparece duas vezes.
 2. `06/11/2025` no OCR, `05/11/2025` no nativo: sai o nativo.
-3. Dobra: `O5`, `l2`, `S0` contra `05`, `12`, `50`.
+3. Dobra: `O5`, `l2`, `S0` contra `05`, `12`, `50`. Dobra com dígito trocado, contados depois da dobra: `2O25` contra `2026` faz par. Pedaço curto só de letras: OCR `lo` contra nativo `10` e OCR `o` contra nativo `0` não fazem par (nenhuma troca).
 4. Campo com uma palavra sem par: nenhuma troca, saída igual à R100m.
 5. Campo em duas linhas do tsv, ou com palavra não atribuída no meio: nenhuma troca.
 6. Palavra fora da faixa vertical ou alta demais: não atribuída, fica.
@@ -223,21 +231,24 @@ Casos de tabela, cada um com a saída exata:
 11. Uma falha por pré-condição (caixas nil, geo nil, `/Rotate` 90, `/Rotate` não múltiplo de 90, `/UserUnit` 2, caixa não reconhecida, linhas nativas desalinhadas, texto do OCR desalinhado do tsv): saída igual a `juntarOCRComNativo`, byte a byte.
 12. Linha nativa invisível (`Tr 3` ou `Tr 7`) ou girada: não é trocada.
 13. Inserção induzida (3.9.3): nativo `Processo 5001234 assinado hoje` (`L`) e `Processo 5001234` (`L2`), `linhasAcima` 0; OCR de uma linha, `Processo 5001234 assinado`, toda na faixa de `L`. Na R100m, `L` falta (`hoje`) e é inserida antes da âncora de `L2`, que conta como presente pelas fichas do OCR: `Processo 5001234 assinado hoje\nProcesso 5001234 assinado`. Na RBc, o campo é trocado por `L`, as fichas de `L` são consumidas e `L2` passa a ser inserida depois da âncora de `L`: `Processo 5001234 assinado hoje\nProcesso 5001234`. Repetição, nenhuma ficha nativa perdida.
-14. Dígito trocado acima do limite: OCR `1999`, nativo `2025`, na mesma faixa: não faz par, nenhuma troca, saída igual à R100m.
+14. Dígito trocado acima do limite: OCR `1999`, nativo `2025` (4 posições diferem, limite 2), na mesma faixa: não faz par, nenhuma troca, saída igual à R100m.
 15. Carimbo da imagem na faixa de uma linha nativa: a imagem tem uma data `12/03/2024` que o OCR lê na altura da linha nativa `Data: 12/08/2024`, sobreposta a ela. Fixa o que acontece: com o campo todo pareado (`12`, `03`→`08` dentro do limite, `2024`), o nativo prevalece. O caso documenta esse risco (seção 9) e prova que um campo com qualquer palavra a mais (`Data: 12/03/2024 Cartório`) não troca.
 16. Texto nativo coberto pela imagem (desenhado antes dela, invisível na renderização), linha nativa `Protocolo 2024`. (a) O OCR lê na faixa o que a imagem mostra, `RECEBIDO`: sem par, nada é trocado. (b) O OCR lê `Protocolo 2021`: faz par (1 dígito de 4) e o nativo escondido prevalece. O caso fixa esse comportamento, que é o segundo risco de pareamento da seção 9.
+17. Linha que a R100m inseria não vira presente (3.9.4): nativo `Processo 2025` e `Ano 2025 de`, `linhasAcima` 0; OCR `Processo 2O25` (as duas palavras na faixa da primeira linha nativa) e `Ano 2025` (fora de qualquer faixa). R100m: `Processo 2O25\nAno 2025 de\nAno 2025`. RBc: `Processo 2025\nAno 2025 de\nAno 2025`. Sem a regra de 3.9.2, a RBc daria `Processo 2025\nAno 2025` e perderia o `de`; o caso falha se a regra sair.
 
-Propriedade (gerador aleatório com semente fixa, mesmo estilo de `TestJuntar_NuncaPerdeLinhaNativa`): linhas nativas fictícias; o OCR de cada uma é uma cópia com defeitos sorteados (dígito trocado, dobra, palavra a menos, palavra a mais, caixa deslocada para fora da faixa); linhas só do OCR (o texto da "imagem") no meio. O oráculo tem o próprio cortador de pedaços e o próprio pareamento por força bruta (campos de até 6 pedaços, com o mesmo limite de dígitos de 3.7) e não chama nada de `pdf_juncao.go` nem de `lingua.go`. Propriedades:
+Propriedade (gerador aleatório com semente fixa, mesmo estilo de `TestJuntar_NuncaPerdeLinhaNativa`): linhas nativas fictícias; o OCR de cada uma é uma cópia com defeitos sorteados (dígito trocado, dobra, palavra a menos, palavra a mais, caixa deslocada para fora da faixa); linhas só do OCR (o texto da "imagem") no meio. O oráculo tem o próprio cortador de pedaços e o próprio pareamento por força bruta (campos de até 6 pedaços, com o mesmo limite de dígitos de 3.7, contado depois da dobra, e dobra e dígito trocado só para fichas) e não chama nada de `pdf_juncao.go` nem de `lingua.go`. Propriedades:
 
 - P1: cada ficha nativa, contada com repetição, aparece na saída pelo menos tantas vezes quanto no nativo;
 - P2: todo pedaço do OCR que some da saída (contagem no OCR maior que na saída, descontado o que a linha nativa trocada traz) tem um par distinto na linha nativa que entrou no lugar dele;
 - P3: com `caixas` nil, a saída é a da R100m.
+- P4: por página e por pedaço (qualquer tamanho, cortado e normalizado pelo oráculo), a perda da RBc, `max(0, nativo − saída RBc)`, não passa da perda da R100m, `max(0, nativo − saída R100m)`. A saída da R100m vem de `juntarOCRComNativo`, que o teste pode chamar; o corte em pedaços e a contagem são do oráculo. O gerador inclui o padrão do caso 17 (a mesma ficha numa linha trocada por dobra e numa linha só do OCR, e uma linha nativa com pedaço curto que repete a ficha).
 
 ### 7.4 `internal/etl`, despacho (lote falso, sem tesseract)
 
 - Bloco sem tarefa com `geo` usa o lote de hoje; bloco com uma tarefa com `geo` usa `loteCaixas` inteiro.
 - `loteCaixas` nil: comportamento de hoje.
-- Bloco com tsv que falha: refeito página a página; a tarefa com `geo` vai por `loteCaixas` de uma página, as outras pelo runner; cada página avisada uma vez no progresso.
+- Bloco por `loteCaixas` cujo OCR falha (erro do lote, como hoje): refeito página a página; a tarefa com `geo` vai por `loteCaixas` de uma página, as outras pelo runner; cada página avisada uma vez no progresso.
+- tsv ilegível: `loteCaixas` devolve os textos com `Caixas` nil e sem erro; o bloco não é refeito, e cada página da junção sai pela R100m.
 - Caixas de página sem `geo` não chegam a `conteudoAposOCRComCaixas`.
 
 ### 7.5 Ponta a ponta sintético (pulado com `-short`, OCR real)
@@ -255,16 +266,18 @@ PDF montado no teste: uma imagem com texto fictício desenhado com `basicfont` (
 3. Para cada página: saída da R100m (`juntarOCRComNativo`) e da RBc (`juntarPosicional`), e o tempo de cada uma (20 repetições).
 4. Tempo de OCR: cada bloco pelo caminho de hoje (`RunOCRPaginas`, `stdout`) e pelo novo, 3 repetições alternando a ordem, mesmo modo (`normal`).
 
-O medidor precisa que `juntarPosicional` exponha, só para ele, um resultado com: a razão da queda (enum), o número de linhas trocadas, as linhas nativas inseridas, e para cada pedaço do OCR tirado, o tipo do par (igual, dobra, dígito trocado), se tem dígito e, no dígito trocado, quantas posições diferem.
+O medidor precisa que `juntarPosicional` exponha, só para ele, um resultado com: a razão da queda (enum), o número de linhas trocadas, as linhas nativas inseridas, e para cada pedaço do OCR tirado, o tipo do par (igual, dobra, dígito trocado), se tem dígito e, no dígito trocado, quantas posições diferem. Um `juntarPosicionalDetalhado` não exportado, que `juntarPosicional` chama, resolve sem custo na produção.
 
-Dados reais: o cache tem texto real de processo. Ao fim da medição, a sessão principal apaga o cache. O `zz_rbc_medir_test.go` é listado em `.git/info/exclude` antes de ser criado, porque o hook `proteger-dados` bloqueia `.txt`, `.log`, `.zip` e `.pdf`, mas não `.go`. Um `juntarPosicionalDetalhado` não exportado, que `juntarPosicional` chama, resolve sem custo na produção.
+Dados reais: o cache tem texto real de processo. Ao fim da medição, a sessão principal apaga o cache. O `zz_rbc_medir_test.go` é listado, antes de ser criado, no arquivo de exclusão que `git rev-parse --git-path info/exclude` devolve na worktree onde ele vai rodar (numa worktree, não é o `.git/info/exclude` da pasta dela), porque o hook `proteger-dados` bloqueia `.txt`, `.log`, `.zip` e `.pdf`, mas não `.go`.
 
 ### 8.2 Métricas (por regra, R100m e RBc, só contagens)
 
 - Páginas na junção; páginas em que a RBc agiu; quedas por razão (sem caixas, tsv ilegível, sem geo, rotação, UserUnit, caixa não reconhecida, linhas nativas desalinhadas, OCR desalinhado do tsv).
 - Linhas nativas, palavras nativas, fichas nativas, fichas nativas com dígito.
-- **Palavra nativa**, para o critério 8.3.1, é todo pedaço (sequência de letras e dígitos de qualquer tamanho, em NFC, normalizado por `normalizarPalavra`): a definição mais estrita. A contagem por fichas (`fichasDoTexto`) sai também, para comparar com 2026-11-22.
-- **Palavras nativas perdidas** (por pedaço), **fichas nativas perdidas** e **fichas nativas com dígito perdidas**, por ocorrência: soma, por item, de `max(0, nativo − saída)`.
+- **Palavra nativa** é todo pedaço (sequência de letras e dígitos de qualquer tamanho, em NFC, normalizado por `normalizarPalavra`). **Ficha** é como em `fichasDoTexto` (3 runas ou mais, ou com dígito); é a contagem de 2026-11-22.
+- **Item** é uma palavra (pedaço) ou uma ficha, conforme a contagem; tudo se conta **por página**. A perda de um item numa página é `max(0, ocorrências no nativo − ocorrências na saída)`, e o total é a soma sobre itens e páginas.
+- **Palavras nativas perdidas** (por pedaço), **fichas nativas perdidas** e **fichas nativas com dígito perdidas**, por regra.
+- **Páginas e pedaços em que a RBc perde mais que a R100m**: número de pares (página, pedaço) com perda da RBc maior que a da R100m.
 - Linhas inseridas (R100m e RBc), linhas trocadas (RBc) e **inserções induzidas pela troca** (3.9.3): linhas nativas presentes na R100m e inseridas na RBc.
 - Palavras repetidas: soma, por palavra, de `max(0, saída − max(nativo, OCR))`.
 - Pedaços do OCR tirados, por tipo de par; destes, com dígito; com dígito diferente do nativo; os de dígito trocado divididos pela quantidade de posições que diferem (1, 2, 3 ou mais).
@@ -277,7 +290,7 @@ Dados reais: o cache tem texto real de processo. Ao fim da medição, a sessão 
 
 Obrigatórios (qualquer falha reprova):
 
-1. Palavras nativas perdidas (por pedaço, 8.2) = 0, fichas nativas perdidas = 0 e fichas nativas com dígito perdidas = 0, na RBc.
+1. Na RBc, fichas nativas perdidas = 0 (absoluto; inclui as com dígito). E, por página e por pedaço, a perda da RBc não passa da perda da R100m: o contador "páginas e pedaços em que a RBc perde mais que a R100m" (8.2) = 0. A decisão do dono é não perder palavra nativa que a R100m preserva; a R100m já perde pedaço curto, porque olha só fichas, então a contagem absoluta de palavras nativas perdidas por pedaço é informativa, não critério.
 2. Palavras do OCR tiradas sem par = 0.
 3. Texto do `.txt` igual ao do `stdout` em todos os blocos.
 4. Tempo total de OCR dos blocos com tsv no máximo 3% acima do caminho de hoje, e tempo total por ZIP no máximo 3% acima do processamento sem a RBc (medianas das 3 repetições). Em 2026-11-27, os blocos ficaram em +0,9%.
@@ -287,7 +300,7 @@ Informativo: páginas que caem na R100m, por razão. Se mais da metade cair, o r
 
 ## 9. Riscos
 
-- **Regra reconstruída.** O código da RBc de 2026-11-22 sumiu. A regra desta spec segue a descrição da d1, com três mudanças para o lado conservador (pedaços curtos com par, Q3; linha invisível fora, Q5; limite de dígitos no par por dígito trocado, 3.7). Os números podem sair diferentes da tabela de 2026-11-22; a medição da seção 8 decide.
+- **Regra reconstruída.** O código da RBc de 2026-11-22 sumiu. A regra desta spec segue a descrição da d1, com três mudanças para o lado conservador (pedaços curtos com par, Q3; linha invisível fora, Q5; limite de dígitos no par por dígito trocado e dobra só para fichas, 3.7; presença condicionada à da R100m, 3.9.2). Os números podem sair diferentes da tabela de 2026-11-22; a medição da seção 8 decide.
 - **Texto nativo errado.** Se o texto nativo visível não for o que a página mostra (fonte com `ToUnicode` errado, mas legível), o nativo prevalece sobre um OCR certo. O texto ilegível já vai ao OCR por outro motivo (`motivoIlegivel`), sem junção; o caso que sobra é a fonte com mapa errado mas com letras plausíveis. Mitigação: o pareamento exige par para todo pedaço, então só troca quando a diferença é de dobra ou de no máximo metade dos dígitos (3.7).
 - **Carimbo ou data da própria imagem na faixa de uma linha nativa.** Se a imagem tem texto (um carimbo, uma data) na mesma altura de uma linha nativa sobreposta, o OCR pode ler o texto da imagem como campo dessa linha. Se todos os pedaços fizerem par (iguais, dobra ou dígito trocado dentro do limite), a leitura da imagem sai e fica o nativo: uma data da imagem diferente em um dígito some. Mitigação: o limite de dígitos (3.7), o campo inteiro precisa de par (uma palavra a mais da imagem impede a troca), e a medição conta os pares por dígito trocado pela quantidade de posições que diferem. Caso 15 de 7.3.
 - **Texto nativo coberto pela imagem.** Texto desenhado antes da imagem não aparece na renderização, mas é visível para o extrator (não é `Tr 3` nem `Tr 7`). Se o OCR ler na faixa dele algo que faz par, o nativo escondido prevalece sobre o que a página mostra. Mitigação: as mesmas do item anterior; detectar a cobertura pediria comparar a ordem de pintura do texto e das imagens, fora desta spec. Caso 16 de 7.3.
