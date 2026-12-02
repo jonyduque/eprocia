@@ -172,9 +172,21 @@ func presencaR100m(natNFC []string, ocrNFC string) []bool {
 // acento decomposto (NFD) não parta a palavra nas marcas; o que sai são sempre
 // as linhas originais do OCR e da página nativa.
 func juntarOCRComNativo(ocrText, nativo string, linhasAcima int) string {
+	s, _ := juntarComTrocadas(ocrText, nativo, linhasAcima, nil, nil)
+	return s
+}
+
+// juntarComTrocadas é a junção de juntarOCRComNativo sobre ocrText com a
+// presença da RBc (spec 3.9.2). Com trocada nil, a presença é presencaR100m e
+// a saída é a da R100m. Senão, a linha trocada é presente e as fichas dela já
+// começam consumidas; a linha com presencaOriginal falso (ausente na R100m
+// sobre o texto original do OCR) é ausente e não consome; só a presente na
+// R100m passa por linhaNativaPresente sobre ocrText. Devolve também a
+// presença final, na ordem de linhasNativas(nativo).
+func juntarComTrocadas(ocrText, nativo string, linhasAcima int, trocada, presencaOriginal []bool) (string, []bool) {
 	nat := linhasNativas(nativo)
 	if len(nat) == 0 {
-		return ocrText
+		return ocrText, nil
 	}
 	ocrNFC := emNFC(ocrText)
 	natNFC := make([]string, len(nat))
@@ -183,9 +195,14 @@ func juntarOCRComNativo(ocrText, nativo string, linhasAcima int) string {
 		natNFC[i] = emNFC(l)
 		palavrasNat[i] = palavrasDoTexto(natNFC[i])
 	}
-	presente := presencaR100m(natNFC, ocrNFC)
+	var presente []bool
+	if trocada == nil {
+		presente = presencaR100m(natNFC, ocrNFC)
+	} else {
+		presente = presencaComTrocadas(natNFC, ocrNFC, trocada, presencaOriginal)
+	}
 	if !slices.Contains(presente, false) {
-		return ocrText
+		return ocrText, presente
 	}
 
 	linhasOCR := linhasDoOCR(ocrText)
@@ -251,7 +268,33 @@ func juntarOCRComNativo(ocrText, nativo string, linhasAcima int) string {
 			blocos = append(blocos, strings.Join(b, "\n"))
 		}
 	}
-	return strings.Join(blocos, "\n\n")
+	return strings.Join(blocos, "\n\n"), presente
+}
+
+// presencaComTrocadas é a presença da RBc (spec 3.9.2) sobre o texto já
+// trocado: a condição da R100m vem primeiro.
+func presencaComTrocadas(natNFC []string, ocrNFC string, trocada, presencaOriginal []bool) []bool {
+	noOCR := contarFichas(fichasDoTexto(ocrNFC))
+	consumido := make(map[string]int)
+	for i, l := range natNFC {
+		if trocada[i] {
+			for _, f := range fichasDoTexto(l) {
+				consumido[f]++
+			}
+		}
+	}
+	presente := make([]bool, len(natNFC))
+	for i, l := range natNFC {
+		switch {
+		case trocada[i]:
+			presente[i] = true
+		case !presencaOriginal[i]:
+			presente[i] = false
+		default:
+			presente[i] = linhaNativaPresente(l, fichasDoTexto(l), noOCR, consumido, ocrNFC)
+		}
+	}
+	return presente
 }
 
 // emNFC devolve s na forma NFC, sem converter o que já está nela.
