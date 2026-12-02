@@ -113,7 +113,11 @@ func (r *relatorioMedicao) escrever(w io.Writer) error {
 
 // tarefaDaAnalise é a ocrTask que o ParsePages agendaria para a página.
 func tarefaDaAnalise(pg int, an analisePagina) ocrTask {
-	return ocrTask{pageNum: pg, fallback: an.texto, motivo: an.motivo, linhasAcima: an.linhasAcima}
+	task := ocrTask{pageNum: pg, fallback: an.texto, motivo: an.motivo, linhasAcima: an.linhasAcima}
+	if an.motivo == motivoImagemDescoberta {
+		task.geo = an.geo
+	}
+	return task
 }
 
 // mediana de valores (a média dos dois do meio, com quantidade par); 0 sem
@@ -299,6 +303,15 @@ func TestTarefaDaAnalise(t *testing.T) {
 	quero := ocrTask{pageNum: 3, fallback: "nativo", motivo: motivoImagemDescoberta, linhasAcima: 2}
 	if got != quero {
 		t.Errorf("tarefaDaAnalise = %+v, quero %+v", got, quero)
+	}
+
+	// A geo vai à tarefa só com motivoImagemDescoberta, como em agendar.
+	g := &geometriaNativa{userUnit: 1}
+	if got := tarefaDaAnalise(1, analisePagina{motivo: motivoImagemDescoberta, geo: g}); got.geo != g {
+		t.Errorf("imagem descoberta: geo = %v, quero %v", got.geo, g)
+	}
+	if got := tarefaDaAnalise(1, analisePagina{motivo: motivoPadrao, geo: g}); got.geo != nil {
+		t.Errorf("motivoPadrao: geo = %v, quero nil", got.geo)
 	}
 }
 

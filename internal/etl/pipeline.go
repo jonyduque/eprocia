@@ -307,11 +307,14 @@ func (f *fontePDF) contarPaginas() (n int, err error) {
 	return n, nil
 }
 
-// executarOCR e executarOCRPaginas são o OCR real; os testes os trocam para
-// simular falhas sem rodar o tesseract.
+// executarOCR, executarOCRPaginas e executarOCRComCaixas são o OCR real; os
+// testes os trocam para simular falhas sem rodar o tesseract.
+// executarOCRComCaixas nil desliga a RBc: doDoc devolve o lote com caixas nil
+// e a junção fica na R100m.
 var (
-	executarOCR        = ocr.RunOCR
-	executarOCRPaginas = ocr.RunOCRPaginas
+	executarOCR          = ocr.RunOCR
+	executarOCRPaginas   = ocr.RunOCRPaginas
+	executarOCRComCaixas = ocr.RunOCRPaginasComCaixas
 )
 
 // forcarOCREfetivo diz se o Forçar OCR vale neste ZIP: com ocr_mode "none" o
@@ -818,9 +821,9 @@ func (p *Pipeline) processarEntrada(ctx context.Context, lg *slog.Logger, e Entr
 				}
 				fonteDoc = fonte
 
-				ocrRunner, ocrEmLote := ocrZip.doDoc(i)
+				ocrRunner, ocrEmLote, ocrComCaixas := ocrZip.doDoc(i)
 				parser := NewPDFParserDeLeitor(fonte.readerAt(), fonte.tamanho, f.DocName, fonte.materializar).
-					comOCREmLote(ocrEmLote, numWorkers).comMedidas(medidas).
+					comOCREmLote(ocrEmLote, numWorkers).comOCRComCaixas(ocrComCaixas).comMedidas(medidas).
 					comForcarOCR(forcarOCREfetivo(cfg))
 				if viaPoppler[i] {
 					parser.comPoppler(contagens[i])

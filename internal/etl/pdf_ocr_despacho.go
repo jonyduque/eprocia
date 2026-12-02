@@ -130,13 +130,22 @@ func (d *despachoOCR) esperar() map[string]any {
 	return d.paginasMap
 }
 
-func (d *despachoOCR) registrarOCR(task ocrTask, ocrText string, err error) {
+// aoRegistrarPagina, quando não nil, recebe cada página cujo OCR terminou sem
+// erro, com o conteúdo já decidido. É nil em produção; só o medidor o liga.
+var aoRegistrarPagina func(task ocrTask, content string)
+
+// registrarOCR grava a página que voltou do OCR. caixas são as do tsv da
+// página da junção (caixasParaJuncao); nil fora dela.
+func (d *despachoOCR) registrarOCR(task ocrTask, ocrText string, caixas *ocr.CaixasPagina, err error) {
 	var pageData map[string]any
 	if err == nil {
 		d.lg.Debug("OCR concluído", "pag", task.pageNum, "bytes", len(ocrText))
 		// Um OCR em branco ou ilegível não apaga a reserva; com imagem
 		// descoberta, o texto nativo que o OCR não trouxe entra junto.
-		content, comOCR := conteudoAposOCR(task, ocrText)
+		content, comOCR := conteudoAposOCRComCaixas(task, ocrText, caixas)
+		if aoRegistrarPagina != nil {
+			aoRegistrarPagina(task, content)
+		}
 		pageData = map[string]any{
 			"index":   task.pageNum,
 			"ocr":     comOCR,
@@ -204,19 +213,54 @@ func (d *despachoOCR) runOCRTask(task ocrTask) error {
 	if err == nil {
 		ocrText, err = d.ocrRunner(d.ctx, caminho, task.pageNum)
 	}
-	d.registrarOCR(task, ocrText, err)
+	d.registrarOCR(task, ocrText, nil, err)
 	return err
 }
 
+// runOCRTaskCaixas é runOCRTask pelo lote com caixas, com uma página só: a da
+// junção, que precisa das caixas do tsv.
+func (d *despachoOCR) runOCRTaskCaixas(task ocrTask) error {
+	if err := d.ctx.Err(); err != nil {
+		return err
+	}
+	d.lg.Debug("iniciando o OCR", "pag", task.pageNum)
+	pgs, err := d.ocrComCaixas([]int{task.pageNum})
+	var ocrText string
+	var caixas *ocr.CaixasPagina
+	if err == nil {
+		ocrText, caixas = pgs[0].Texto, caixasParaJuncao(task, pgs[0].Caixas)
+	}
+	d.registrarOCR(task, ocrText, caixas, err)
+	return err
+}
+
+// ocrComCaixas roda o lote com caixas sobre paginas; uma resposta com outro
+// número de páginas é erro do lote.
+func (d *despachoOCR) ocrComCaixas(paginas []int) ([]ocr.PaginaOCR, error) {
+	caminho, err := d.p.caminhoParaOCR()
+	if err != nil {
+		return nil, err
+	}
+	pgs, err := d.p.loteCaixas(d.ctx, caminho, paginas, d.concluir)
+	if err == nil && len(pgs) != len(paginas) {
+		err = fmt.Errorf("OCR em bloco devolveu %d textos para %d páginas", len(pgs), len(paginas))
+	}
+	return pgs, err
+}
+
+// runOCRBloco faz o OCR de um bloco. Com o lote com caixas e alguma página da
+// junção (com geo), o bloco inteiro vai por ele (runOCRBlocoCaixas); senão, o
+// caminho sem tsv.
 func (d *despachoOCR) runOCRBloco(tasks []ocrTask) {
+	if d.p.loteCaixas != nil && slices.ContainsFunc(tasks, func(t ocrTask) bool { return t.geo != nil }) {
+		d.runOCRBlocoCaixas(tasks)
+		return
+	}
 	if len(tasks) == 1 {
 		_ = d.runOCRTask(tasks[0])
 		return
 	}
-	paginas := make([]int, len(tasks))
-	for i, task := range tasks {
-		paginas[i] = task.pageNum
-	}
+	paginas := paginasDasTarefas(tasks)
 	d.lg.Debug("iniciando o OCR em bloco", "paginas", paginas)
 	caminho, err := d.p.caminhoParaOCR()
 	var textos []string
@@ -231,27 +275,70 @@ func (d *despachoOCR) runOCRBloco(tasks []ocrTask) {
 		return
 	}
 	if err != nil {
-		// Uma página ruim derruba o tesseract do bloco inteiro; sozinhas,
-		// as outras ainda saem.
-		d.p.medidas.refacao(len(tasks))
-		d.lg.Warn("OCR em bloco falhou; refazendo página a página", append([]any{"paginas", paginas}, atributosErro(comEtapa(EtapaOCR, err))...)...)
-		// Cada página que estoura o prazo custa o prazo inteiro: depois de
-		// maxPrazosSeguidos seguidas, as outras do bloco nem rodam.
-		seguidas := 0
-		for _, task := range tasks {
-			if seguidas >= maxPrazosSeguidos {
-				d.registrarOCR(task, "", fmt.Errorf("%w: página não tentada depois de %d páginas seguidas sem resposta", ocr.ErrPrazo, seguidas))
-				continue
-			}
-			if errors.Is(d.runOCRTask(task), ocr.ErrPrazo) {
-				seguidas++
-			} else {
-				seguidas = 0
-			}
-		}
+		d.refazerPaginaAPagina(tasks, paginas, err)
 		return
 	}
 	for i, task := range tasks {
-		d.registrarOCR(task, textos[i], nil)
+		d.registrarOCR(task, textos[i], nil, nil)
 	}
+}
+
+// runOCRBlocoCaixas é runOCRBloco pelo lote com caixas. O bloco de uma página
+// vai como runOCRTask: sem refação, que repetiria a mesma página (e o prazo).
+// Só a página da junção recebe as caixas (caixasParaJuncao).
+func (d *despachoOCR) runOCRBlocoCaixas(tasks []ocrTask) {
+	if len(tasks) == 1 {
+		_ = d.runOCRTaskCaixas(tasks[0])
+		return
+	}
+	paginas := paginasDasTarefas(tasks)
+	d.lg.Debug("iniciando o OCR em bloco", "paginas", paginas)
+	pgs, err := d.ocrComCaixas(paginas)
+	if err != nil && d.ctx.Err() != nil {
+		d.lg.Debug("OCR em bloco cancelado", "paginas", paginas, "erro", d.ctx.Err())
+		return
+	}
+	if err != nil {
+		d.refazerPaginaAPagina(tasks, paginas, err)
+		return
+	}
+	for i, task := range tasks {
+		d.registrarOCR(task, pgs[i].Texto, caixasParaJuncao(task, pgs[i].Caixas), nil)
+	}
+}
+
+// refazerPaginaAPagina refaz, uma a uma, as páginas de um bloco cujo OCR
+// falhou com err. A página da junção, com o lote com caixas, vai por ele com
+// uma página; as outras pelo runner.
+func (d *despachoOCR) refazerPaginaAPagina(tasks []ocrTask, paginas []int, err error) {
+	// Uma página ruim derruba o tesseract do bloco inteiro; sozinhas,
+	// as outras ainda saem.
+	d.p.medidas.refacao(len(tasks))
+	d.lg.Warn("OCR em bloco falhou; refazendo página a página", append([]any{"paginas", paginas}, atributosErro(comEtapa(EtapaOCR, err))...)...)
+	// Cada página que estoura o prazo custa o prazo inteiro: depois de
+	// maxPrazosSeguidos seguidas, as outras do bloco nem rodam.
+	seguidas := 0
+	for _, task := range tasks {
+		if seguidas >= maxPrazosSeguidos {
+			d.registrarOCR(task, "", nil, fmt.Errorf("%w: página não tentada depois de %d páginas seguidas sem resposta", ocr.ErrPrazo, seguidas))
+			continue
+		}
+		run := d.runOCRTask
+		if task.geo != nil && d.p.loteCaixas != nil {
+			run = d.runOCRTaskCaixas
+		}
+		if errors.Is(run(task), ocr.ErrPrazo) {
+			seguidas++
+		} else {
+			seguidas = 0
+		}
+	}
+}
+
+func paginasDasTarefas(tasks []ocrTask) []int {
+	paginas := make([]int, len(tasks))
+	for i, task := range tasks {
+		paginas[i] = task.pageNum
+	}
+	return paginas
 }

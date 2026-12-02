@@ -364,7 +364,7 @@ func TestRelatorio_EstimativaSoPaginaAPagina(t *testing.T) {
 	}, nil)
 	med := &medidasOCR{}
 	ex := &ocrDoZip{sem: make(chan struct{}, 2), modo: "normal", medidas: med}
-	runner, _ := ex.doDoc(0)
+	runner, _, _ := ex.doDoc(0)
 	dados := buildPDF(objetosPaginasComImagem(3))
 	parser := NewPDFParserDeLeitor(bytes.NewReader(dados), int64(len(dados)), "doc.pdf",
 		func() (string, error) { return "doc-ficticio.pdf", nil }).comMedidas(med)

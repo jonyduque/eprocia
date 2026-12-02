@@ -14,6 +14,7 @@ import (
 
 	"github.com/dslipak/pdf"
 
+	"eprocia/internal/ocr"
 	"eprocia/internal/registro"
 )
 
@@ -26,6 +27,18 @@ type ocrTask struct {
 	fallback    string // a reserva: o texto nativo, ou o marcador de ilegível
 	motivo      motivoOCR
 	linhasAcima int // quantas das primeiras linhas da reserva ficam acima das imagens (Task 2); só a junção usa
+	// geo: a posição das linhas nativas, só com motivoImagemDescoberta (a RBc
+	// usa); nil nos outros motivos.
+	geo *geometriaNativa
+}
+
+// caixasParaJuncao devolve as caixas do tsv só para a página da junção (com
+// geo e motivoImagemDescoberta); as das outras páginas não chegam à junção.
+func caixasParaJuncao(task ocrTask, caixas *ocr.CaixasPagina) *ocr.CaixasPagina {
+	if task.geo == nil || task.motivo != motivoImagemDescoberta {
+		return nil
+	}
+	return caixas
 }
 
 // PDFParser wraps the PDF file processing.
@@ -46,6 +59,9 @@ type PDFParser struct {
 
 	lote      ocrLote
 	blocosOCR int
+	// loteCaixas: o OCR em lote com as caixas do tsv (ver comOCRComCaixas);
+	// nil desliga a RBc e a junção fica na R100m.
+	loteCaixas ocrLoteCaixas
 	// medidas conta os blocos refeitos página a página (ver comMedidas).
 	medidas *medidasOCR
 
@@ -79,6 +95,18 @@ type ocrLote func(ctx context.Context, caminho string, paginas []int, aoConcluir
 // mantém o paralelismo.
 func (p *PDFParser) comOCREmLote(lote ocrLote, blocos int) *PDFParser {
 	p.lote, p.blocosOCR = lote, max(blocos, 1)
+	return p
+}
+
+// ocrLoteCaixas é o ocrLote que devolve, com o texto de cada página, as
+// caixas das palavras lidas do tsv do tesseract.
+type ocrLoteCaixas func(ctx context.Context, caminho string, paginas []int, aoConcluir func(pagina int)) ([]ocr.PaginaOCR, error)
+
+// comOCRComCaixas faz o bloco com alguma página da junção (com geo) ir ao OCR
+// por l, para a junção posicional (RBc) usar as caixas. Os outros blocos
+// seguem pelo lote de comOCREmLote.
+func (p *PDFParser) comOCRComCaixas(l ocrLoteCaixas) *PDFParser {
+	p.loteCaixas = l
 	return p
 }
 
@@ -220,7 +248,12 @@ func (p *PDFParser) ParsePages(
 		}
 
 		if needsOcr && ocrRunner != nil {
-			d.agendar(ocrTask{pageNum: pageNum, fallback: cleanText, motivo: an.motivo, linhasAcima: an.linhasAcima})
+			task := ocrTask{pageNum: pageNum, fallback: cleanText, motivo: an.motivo, linhasAcima: an.linhasAcima}
+			// A geo só serve à junção; nos outros motivos é largada aqui.
+			if an.motivo == motivoImagemDescoberta {
+				task.geo = an.geo
+			}
+			d.agendar(task)
 		} else {
 			lg.Debug("texto nativo usado", "pag", pageNum, "ocr_ligado", ocrEnabled, "precisa_ocr", needsOcr)
 			pageData := map[string]any{
@@ -392,6 +425,8 @@ type analisePagina struct {
 	motivo motivoOCR
 	// linhasAcima vem de metricasPagina; só importa com motivoImagemDescoberta.
 	linhasAcima int
+	// geo vem de metricasPagina; só vai à tarefa com motivoImagemDescoberta.
+	geo *geometriaNativa
 	// Só para a linha Debug "página analisada": bytes do texto nativo, as
 	// métricas e os exames de imagem e de desenho (feitos só com texto curto).
 	bytesNativo      int
@@ -431,7 +466,7 @@ func analisarPagina(page pdf.Page, pageNum int, ocrEnabled bool, lg *slog.Logger
 	}
 
 	an.texto = strings.TrimSpace(text)
-	an.linhasAcima = m.linhasAcima
+	an.linhasAcima, an.geo = m.linhasAcima, m.geo
 	an.bytesNativo, an.metricas = len(an.texto), m
 	lg.Debug("texto nativo extraído", "pag", pageNum, "bytes", len(text), "bytes_limpos", len(an.texto))
 

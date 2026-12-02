@@ -127,7 +127,7 @@ type ocrDoZip struct {
 	medidas *medidasOCR
 }
 
-func (o *ocrDoZip) doDoc(i int) (func(context.Context, string, int) (string, error), ocrLote) {
+func (o *ocrDoZip) doDoc(i int) (func(context.Context, string, int) (string, error), ocrLote, ocrLoteCaixas) {
 	runner := func(ctx context.Context, pdfPath string, pageNum int) (string, error) {
 		select {
 		case o.sem <- struct{}{}:
@@ -143,32 +143,51 @@ func (o *ocrDoZip) doDoc(i int) (func(context.Context, string, int) (string, err
 		return texto, err
 	}
 	lote := func(ctx context.Context, pdfPath string, paginas []int, aoConcluir func(int)) ([]string, error) {
-		select {
-		case o.sem <- struct{}{}:
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		}
-		defer func() { <-o.sem }()
-		o.atv.ocrInicio(i, len(paginas))
-		var prontas atomic.Int32
-		defer func() { o.atv.ocrFim(i, len(paginas)-int(prontas.Load())) }()
-		inicio := time.Now()
-		textos, err := executarOCRPaginas(ctx, pdfPath, paginas, o.modo, func(pagina int) {
-			// A página sai da contagem de OCR do documento assim que fica pronta;
-			// o processo segue contado em OCRAtivos até o lote terminar.
-			if int(prontas.Add(1)) <= len(paginas) {
-				o.atv.mudar(i, func(d *AtividadeDoc) { d.OCR = max(d.OCR-1, 0) })
-			}
-			if aoConcluir != nil {
-				aoConcluir(pagina)
-			}
+		return rodarLoteOCR(ctx, o, i, paginas, aoConcluir, func(aviso func(int)) ([]string, error) {
+			return executarOCRPaginas(ctx, pdfPath, paginas, o.modo, aviso)
 		})
-		dur := time.Since(inicio)
-		o.medidas.registrar(len(paginas), dur, err)
-		registro.Logger(ctx).Debug("bloco de OCR", "paginas", len(paginas), "duracao_ms", dur.Milliseconds())
-		return textos, err
 	}
-	return runner, lote
+	// Sem executarOCRComCaixas, o lote com caixas fica nil e a junção na R100m.
+	var loteCaixas ocrLoteCaixas
+	if exec := executarOCRComCaixas; exec != nil {
+		loteCaixas = func(ctx context.Context, pdfPath string, paginas []int, aoConcluir func(int)) ([]ocr.PaginaOCR, error) {
+			return rodarLoteOCR(ctx, o, i, paginas, aoConcluir, func(aviso func(int)) ([]ocr.PaginaOCR, error) {
+				return exec(ctx, pdfPath, paginas, o.modo, aviso)
+			})
+		}
+	}
+	return runner, lote, loteCaixas
+}
+
+// rodarLoteOCR roda um lote de OCR do documento i com a vaga do semáforo, a
+// atividade (a página sai da contagem de OCR do documento quando avisada) e
+// as medidas; executar recebe o aviso de cada página pronta.
+func rodarLoteOCR[T any](ctx context.Context, o *ocrDoZip, i int, paginas []int, aoConcluir func(int),
+	executar func(aviso func(int)) ([]T, error)) ([]T, error) {
+	select {
+	case o.sem <- struct{}{}:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	defer func() { <-o.sem }()
+	o.atv.ocrInicio(i, len(paginas))
+	var prontas atomic.Int32
+	defer func() { o.atv.ocrFim(i, len(paginas)-int(prontas.Load())) }()
+	inicio := time.Now()
+	res, err := executar(func(pagina int) {
+		// A página sai da contagem de OCR do documento assim que fica pronta;
+		// o processo segue contado em OCRAtivos até o lote terminar.
+		if int(prontas.Add(1)) <= len(paginas) {
+			o.atv.mudar(i, func(d *AtividadeDoc) { d.OCR = max(d.OCR-1, 0) })
+		}
+		if aoConcluir != nil {
+			aoConcluir(pagina)
+		}
+	})
+	dur := time.Since(inicio)
+	o.medidas.registrar(len(paginas), dur, err)
+	registro.Logger(ctx).Debug("bloco de OCR", "paginas", len(paginas), "duracao_ms", dur.Milliseconds())
+	return res, err
 }
 
 // Estado final de um documento no relatório.

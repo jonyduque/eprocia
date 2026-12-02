@@ -6,6 +6,8 @@ import (
 	"unicode"
 
 	"golang.org/x/text/unicode/norm"
+
+	"eprocia/internal/ocr"
 )
 
 // motivoOCR diz por que uma página foi ao OCR; decide o que fazer com o texto
@@ -29,6 +31,13 @@ const juncaoMinRunasPalavra = 3
 // legível substitui o nativo, sem junção), mas nunca piora a página: mesmo
 // com a reserva vazia, um OCR em branco ou ilegível deixa o nativo.
 func conteudoAposOCR(task ocrTask, ocrText string) (content string, ocr bool) {
+	return conteudoAposOCRComCaixas(task, ocrText, nil)
+}
+
+// conteudoAposOCRComCaixas é conteudoAposOCR com as caixas do tsv da página
+// (nil fora da junção): com motivoImagemDescoberta, a junção é a posicional
+// (RBc), que cai na R100m quando falta geo, caixas ou outra pré-condição.
+func conteudoAposOCRComCaixas(task ocrTask, ocrText string, caixas *ocr.CaixasPagina) (content string, comOCR bool) {
 	if task.fallback == "" && task.motivo != motivoForcado {
 		return ocrText, true
 	}
@@ -36,7 +45,7 @@ func conteudoAposOCR(task ocrTask, ocrText string) (content string, ocr bool) {
 		return task.fallback, false
 	}
 	if task.motivo == motivoImagemDescoberta {
-		return juntarOCRComNativo(ocrText, task.fallback, task.linhasAcima), true
+		return juntarPosicional(ocrText, task.fallback, task.linhasAcima, task.geo, caixas), true
 	}
 	return ocrText, true
 }

@@ -27,6 +27,8 @@ var errPopplerTeste = errors.New("segundo leitor desligado nos testes do pacote 
 func TestMain(m *testing.M) {
 	infoPDF = func(context.Context, string) (int, error) { return 0, errPopplerTeste }
 	textoPDF = func(context.Context, string, int) ([]string, error) { return nil, errPopplerTeste }
+	// A RBc só roda o tesseract real no teste que religa executarOCRComCaixas.
+	executarOCRComCaixas = nil
 	codigo := m.Run()
 	if dirClasses != "" {
 		os.RemoveAll(dirClasses)
