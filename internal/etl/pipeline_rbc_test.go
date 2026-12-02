@@ -178,6 +178,57 @@ func TestParsePages_RBcAgendaSoAJuncao(t *testing.T) {
 	}
 }
 
+// O pipeline liga o lote com caixas ao parser: com executarOCRComCaixas
+// religado, a página da junção de um PDF avulso vai por ele.
+func TestProcessarEntrada_LigaRBc(t *testing.T) {
+	isolarTemp(t)
+	antigoCaixas, antigoPagina, antigoPaginas := executarOCRComCaixas, executarOCR, executarOCRPaginas
+	t.Cleanup(func() {
+		executarOCRComCaixas, executarOCR, executarOCRPaginas = antigoCaixas, antigoPagina, antigoPaginas
+	})
+	var mu sync.Mutex
+	var chamadas [][]int
+	var caixasDevolvidas []*ocr.CaixasPagina
+	executarOCRComCaixas = func(_ context.Context, _ string, paginas []int, _ string, aoConcluir func(int)) ([]ocr.PaginaOCR, error) {
+		txt, cx := paginaOCRT(imagemRBc)
+		mu.Lock()
+		chamadas = append(chamadas, slices.Clone(paginas))
+		caixasDevolvidas = append(caixasDevolvidas, cx)
+		mu.Unlock()
+		pgs := make([]ocr.PaginaOCR, len(paginas))
+		for i, pg := range paginas {
+			pgs[i] = ocr.PaginaOCR{Texto: txt, Caixas: cx}
+			aoConcluir(pg)
+		}
+		return pgs, nil
+	}
+	executarOCR = func(_ context.Context, _ string, pg int, _ string) (string, error) {
+		t.Errorf("OCR por página chamado para a página %d", pg)
+		return "", nil
+	}
+	executarOCRPaginas = func(_ context.Context, _ string, paginas []int, _ string, _ func(int)) ([]string, error) {
+		t.Errorf("lote sem caixas chamado com %v", paginas)
+		return make([]string, len(paginas)), nil
+	}
+
+	caminho := filepath.Join(t.TempDir(), "rbc.pdf")
+	if err := os.WriteFile(caminho, pdfgen.Document([]pdfgen.Page{paginaRBcPontaAPonta()}), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, _, err := NewPipeline().ProcessarEntrada(context.Background(),
+		Entrada{Kind: "pdf", Caminhos: []string{caminho}}, cfgAvulso("normal"), nil, nil); err != nil {
+		t.Fatalf("ProcessarEntrada: %v", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if !slices.EqualFunc(chamadas, [][]int{{1}}, slices.Equal) {
+		t.Errorf("lote com caixas = %v, quero [[1]]", chamadas)
+	}
+	if len(caixasDevolvidas) != 1 || caixasDevolvidas[0] == nil {
+		t.Errorf("caixas devolvidas = %v", caixasDevolvidas)
+	}
+}
+
 // palavrasLongas: as palavras de 5 letras ou mais de s, com repetição.
 func palavrasLongas(s string) []string {
 	var ps []string
