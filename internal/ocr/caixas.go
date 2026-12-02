@@ -208,12 +208,12 @@ func lerTSV(r io.Reader, paginas int) ([]*CaixasPagina, error) {
 			p.temNivel = true
 			p.caixas.Largura, p.caixas.Altura = n[8], n[9]
 		case 5:
-			if !p.temNivel {
-				p.ruim = true
-				continue
-			}
 			texto := strings.Join(cols[11:], "\t")
 			if strings.TrimSpace(texto) == "" {
+				continue
+			}
+			if !p.temNivel {
+				p.ruim = true
 				continue
 			}
 			if len(p.caixas.Palavras) >= tsvMaxPalavrasPorPagina {

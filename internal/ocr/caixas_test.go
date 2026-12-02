@@ -119,6 +119,18 @@ func TestLerTSV_PaginaSemCaixas(t *testing.T) {
 	}
 }
 
+// Um nível 5 em branco é ignorado mesmo antes do nível 1: não estraga a página.
+func TestLerTSV_BrancoAntesDoNivel1(t *testing.T) {
+	linhas := slices.Insert(tsvDuasPaginas(), 8, linhaTSV(5, 2, 2, 1, 3, 1, 10, 20, 30, 40, " "))
+	cx, err := lerTSV(strings.NewReader(strings.Join(linhas, "\n")), 2)
+	if err != nil || len(cx) != 2 {
+		t.Fatalf("erro %v, %d páginas", err, len(cx))
+	}
+	if cx[1] == nil || len(cx[1].Palavras) != 1 || cx[1].Palavras[0].Texto != "FULANO" {
+		t.Errorf("página 2 = %v, quero só FULANO", cx[1])
+	}
+}
+
 // tessCaixasFalso devolve ferramentas cujo tesseract é o próprio binário de
 // teste no modo pedido de EPROCIA_TESTE_TESS_CAIXAS (ver TestMain), e a pasta
 // em que ele roda.
