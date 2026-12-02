@@ -32,7 +32,6 @@ func BenchmarkOCRBloco(b *testing.B) {
 	}
 	paginas := []int{1, 2, 3, 4}
 	ctx := context.Background()
-	b.ResetTimer()
 
 	b.Run("caminho=stdout", func(b *testing.B) {
 		for b.Loop() {

@@ -460,8 +460,12 @@ func medirPDF(t *testing.T, ctx context.Context, r *relatorioMedicao, saida stri
 			nums[i] = p.pg
 		}
 		entradas, cheio := entradasDoCache(cache, nums)
-		tStdout, tCaixas, gotStdout, gotCaixas, ok := cronometrarBloco(ctx, caminho, nums)
-		if ok && !cheio {
+		// O conteúdo e o tempo são separados: o conteúdo vem do cache ou da
+		// primeira execução boa de cada caminho; o tempo só conta com as 6
+		// execuções boas. Uma falha só de tempo não tira as páginas da medição
+		// nem da conferência com o pipeline.
+		tStdout, tCaixas, gotStdout, gotCaixas, tempoOK := cronometrarBloco(ctx, caminho, nums)
+		if !cheio && gotStdout != nil && gotCaixas != nil {
 			entradas = make([]entradaCacheOCR, len(nums))
 			for i, pg := range nums {
 				entradas[i] = entradaCacheOCR{Versao: versaoCacheRBc, TextoStdout: gotStdout[i], TextoTxt: gotCaixas[i].Texto, TSV: gotCaixas[i].Caixas}
@@ -469,17 +473,21 @@ func medirPDF(t *testing.T, ctx context.Context, r *relatorioMedicao, saida stri
 			}
 			cheio, mudou = true, true
 		}
-		if !ok || !cheio {
+		if !cheio {
 			r.somar("ocr.blocos_erro", 1)
 			r.somar("ocr.paginas_erro", float64(len(nums)))
 			continue
 		}
-		mS, mC := mediana(tStdout), mediana(tCaixas)
-		r.somar("ocr.stdout_ms_total", mS)
-		r.somar("ocr.caixas_ms_total", mC)
-		for range nums {
-			tempos.ocrStdout = append(tempos.ocrStdout, mS/float64(len(nums)))
-			tempos.ocrCaixas = append(tempos.ocrCaixas, mC/float64(len(nums)))
+		if tempoOK {
+			mS, mC := mediana(tStdout), mediana(tCaixas)
+			r.somar("ocr.stdout_ms_total", mS)
+			r.somar("ocr.caixas_ms_total", mC)
+			for range nums {
+				tempos.ocrStdout = append(tempos.ocrStdout, mS/float64(len(nums)))
+				tempos.ocrCaixas = append(tempos.ocrCaixas, mC/float64(len(nums)))
+			}
+		} else {
+			r.somar("ocr.blocos_tempo_erro", 1)
 		}
 		igual := true
 		for _, e := range entradas {
@@ -511,9 +519,12 @@ func medirPDF(t *testing.T, ctx context.Context, r *relatorioMedicao, saida stri
 }
 
 // cronometrarBloco roda o OCR do bloco pelos dois caminhos, 3 repetições
-// alternando a ordem (stdout primeiro nas ímpares), e devolve os tempos em ms
-// e o resultado da primeira execução de cada caminho. false: algum falhou.
-func cronometrarBloco(ctx context.Context, caminho string, nums []int) (tStdout, tCaixas []float64, gotStdout []string, gotCaixas []ocr.PaginaOCR, ok bool) {
+// alternando a ordem (stdout primeiro nas repetições 0 e 2), e devolve os
+// tempos em ms das execuções boas e o resultado da primeira execução boa de
+// cada caminho (nil se nenhuma deu certo). tempoOK: as 6 execuções deram
+// certo. Uma falha não interrompe as outras execuções.
+func cronometrarBloco(ctx context.Context, caminho string, nums []int) (tStdout, tCaixas []float64, gotStdout []string, gotCaixas []ocr.PaginaOCR, tempoOK bool) {
+	tempoOK = true
 	for rep := range 3 {
 		ordem := []bool{false, true} // true: com caixas
 		if rep%2 == 1 {
@@ -525,7 +536,8 @@ func cronometrarBloco(ctx context.Context, caminho string, nums []int) (tStdout,
 				got, err := ocrCaixasMedidor(ctx, caminho, nums, "normal", nil)
 				ms := float64(time.Since(ini).Microseconds()) / 1000
 				if err != nil || len(got) != len(nums) {
-					return nil, nil, nil, nil, false
+					tempoOK = false
+					continue
 				}
 				tCaixas = append(tCaixas, ms)
 				if gotCaixas == nil {
@@ -536,7 +548,8 @@ func cronometrarBloco(ctx context.Context, caminho string, nums []int) (tStdout,
 			got, err := ocrMedidor(ctx, caminho, nums, "normal", nil)
 			ms := float64(time.Since(ini).Microseconds()) / 1000
 			if err != nil || len(got) != len(nums) {
-				return nil, nil, nil, nil, false
+				tempoOK = false
+				continue
 			}
 			tStdout = append(tStdout, ms)
 			if gotStdout == nil {
@@ -544,7 +557,7 @@ func cronometrarBloco(ctx context.Context, caminho string, nums []int) (tStdout,
 			}
 		}
 	}
-	return tStdout, tCaixas, gotStdout, gotCaixas, true
+	return tStdout, tCaixas, gotStdout, gotCaixas, tempoOK
 }
 
 // palavrasDiferentes soma, por palavra de strings.Fields, |contagem em a −
@@ -873,6 +886,73 @@ func TestMedirPDF_BlocoComErro(t *testing.T) {
 	}
 }
 
+// Uma execução de tempo que falha não tira o bloco da medição: o conteúdo sai
+// da execução boa (ou do cache), as páginas entram nas contagens e em mz, e
+// a falha conta só em ocr.blocos_tempo_erro, fora dos totais de tempo.
+func TestMedirPDF_FalhaSoNoTempo(t *testing.T) {
+	antigo, antigoCaixas := ocrMedidor, ocrCaixasMedidor
+	t.Cleanup(func() { ocrMedidor, ocrCaixasMedidor = antigo, antigoCaixas })
+	paginas := []paginaMedida{
+		{pg: 1, tarefa: ocrTask{pageNum: 1, fallback: "Assinado em 05/11/2025", motivo: motivoImagemDescoberta}},
+		{pg: 2, tarefa: ocrTask{pageNum: 2, fallback: "Assinado em 06/11/2025", motivo: motivoImagemDescoberta}},
+	}
+	for _, falha := range []string{"stdout", "caixas"} {
+		for _, comCache := range []bool{false, true} {
+			nome := fmt.Sprintf("falha no %s, cache %v", falha, comCache)
+			chamadas := map[string]int{}
+			ocrMedidor = func(_ context.Context, _ string, ps []int, _ string, _ func(int)) ([]string, error) {
+				chamadas["stdout"]++
+				if falha == "stdout" && chamadas["stdout"] == 2 {
+					return nil, errors.New("falso")
+				}
+				out := make([]string, len(ps))
+				for i, pg := range ps {
+					out[i] = fmt.Sprintf("FULANO DE TAL pagina %d", pg)
+				}
+				return out, nil
+			}
+			ocrCaixasMedidor = func(_ context.Context, _ string, ps []int, _ string, _ func(int)) ([]ocr.PaginaOCR, error) {
+				chamadas["caixas"]++
+				if falha == "caixas" && chamadas["caixas"] == 2 {
+					return nil, errors.New("falso")
+				}
+				out := make([]ocr.PaginaOCR, len(ps))
+				for i, pg := range ps {
+					out[i] = ocr.PaginaOCR{Texto: fmt.Sprintf("FULANO DE TAL pagina %d", pg)}
+				}
+				return out, nil
+			}
+			saida := t.TempDir()
+			soma := sha256.Sum256([]byte("pdf fictício"))
+			if comCache {
+				cache := map[int]entradaCacheOCR{}
+				for _, p := range paginas {
+					cache[p.pg] = entradaCacheOCR{Versao: versaoCacheRBc, TextoStdout: "cache", TextoTxt: "cache"}
+				}
+				if err := gravarCacheOCR(saida, hex.EncodeToString(soma[:]), cache); err != nil {
+					t.Fatal(err)
+				}
+			}
+			r := novoRelatorioMedicao()
+			var tempos temposMedidor
+			mz := &medicaoZip{cache: cacheOCR{}, esperado: map[chavePaginaMedida][]string{}}
+			medirPDF(t, context.Background(), &r, saida, soma, "inexistente.pdf", paginas, &tempos, mz)
+			if len(mz.esperado) != 2 || len(mz.cache[soma]) != 2 || r.valores["paginas_juncao"] != 2 {
+				t.Errorf("%s: esperado %d chaves, cache %d páginas, paginas_juncao %v; quero 2, 2 e 2", nome, len(mz.esperado), len(mz.cache[soma]), r.valores["paginas_juncao"])
+			}
+			if r.valores["ocr.blocos_erro"] != 0 || r.valores["ocr.blocos_tempo_erro"] != 1 {
+				t.Errorf("%s: blocos_erro %v, blocos_tempo_erro %v; quero 0 e 1", nome, r.valores["ocr.blocos_erro"], r.valores["ocr.blocos_tempo_erro"])
+			}
+			if r.valores["ocr.stdout_ms_total"] != 0 || r.valores["ocr.caixas_ms_total"] != 0 || len(tempos.ocrStdout) != 0 || len(tempos.ocrCaixas) != 0 {
+				t.Errorf("%s: o bloco com falha de tempo entrou nos tempos: %v, %+v", nome, r.valores, tempos)
+			}
+			if comCache && mz.cache[soma][1].TextoStdout != "cache" {
+				t.Errorf("%s: com o cache cheio, o conteúdo não saiu dele: %+v", nome, mz.cache[soma][1])
+			}
+		}
+	}
+}
+
 // Os dois caminhos rodam 3 vezes, alternando a ordem; os textos do cache vêm
 // da primeira execução de cada um, e a diferença entre o .txt e o stdout é
 // contada por bloco e por palavra.
@@ -1129,7 +1209,7 @@ var chavesMedidorRBc = []string{
 	"pares.igual", "pares.dobra", "pares.digito", "pares.com_digito", "pares.digito_diferente",
 	"pares.digito_difs_1", "pares.digito_difs_2", "pares.digito_difs_3_ou_mais",
 	"info.pedaco_curto_a_menos",
-	"ocr.caixas_ms_total", "ocr.blocos_txt_igual", "ocr.blocos_txt_diferente", "ocr.palavras_txt_diferentes",
+	"ocr.caixas_ms_total", "ocr.blocos_tempo_erro", "ocr.blocos_txt_igual", "ocr.blocos_txt_diferente", "ocr.palavras_txt_diferentes",
 	"zip.com_rbc_ms_total",
 }
 

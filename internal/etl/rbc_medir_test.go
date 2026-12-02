@@ -105,6 +105,11 @@ func TestMedirRBc(t *testing.T) {
 		r.somar("zip.com_rbc_ms_total", mediana(com))
 		r.somar("zip.sem_rbc_ms_total", mediana(sem))
 	}
+	// Um bloco sem OCR nenhum tira as páginas dele das contagens da d2 e da
+	// conferência: a medição não vale até isso ser explicado.
+	if n := r.valores["ocr.blocos_erro"]; n > 0 {
+		t.Errorf("%v bloco(s) sem OCR em nenhum dos caminhos: as páginas deles ficaram fora da medição", n)
+	}
 	somarMediana(&r, "ocr.stdout_ms_mediana_por_pagina", tempos.ocrStdout)
 	somarMediana(&r, "ocr.caixas_ms_mediana_por_pagina", tempos.ocrCaixas)
 	somarMediana(&r, "r100m.juncao_ns_mediana_por_pagina", tempos.juncaoR100m)
