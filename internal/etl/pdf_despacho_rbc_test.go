@@ -51,6 +51,9 @@ type falsosRBc struct {
 	errRunner error
 	// semCaixas: loteCaixas devolve Caixas nil (tsv ilegível).
 	semCaixas bool
+	// devolvidas: as fatias que loteCaixas devolveu, para conferir que o
+	// despacho solta as caixas depois de registrar cada página.
+	devolvidas [][]ocr.PaginaOCR
 }
 
 func (f *falsosRBc) lote(_ context.Context, _ string, paginas []int, aoConcluir func(int)) ([]string, error) {
@@ -95,6 +98,9 @@ func (f *falsosRBc) caixas(_ context.Context, _ string, paginas []int, aoConclui
 		}
 		aoConcluir(pg)
 	}
+	f.mu.Lock()
+	f.devolvidas = append(f.devolvidas, pgs)
+	f.mu.Unlock()
 	return pgs, nil
 }
 
@@ -176,6 +182,14 @@ func TestDespachoRBc_BlocoComGeoUsaLoteCaixas(t *testing.T) {
 		t.Errorf("página 2 = %q", got)
 	}
 	f.conferirAvisadas(t, []int{1, 2})
+	// Spec 5.2: as caixas de cada página são soltas depois de registrada.
+	for _, pgs := range f.devolvidas {
+		for i, pg := range pgs {
+			if pg.Caixas != nil {
+				t.Errorf("caixas da posição %d ainda presas depois do bloco", i)
+			}
+		}
+	}
 }
 
 func TestDespachoRBc_BlocoDeUmaPaginaComGeo(t *testing.T) {

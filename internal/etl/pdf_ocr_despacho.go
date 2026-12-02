@@ -304,6 +304,9 @@ func (d *despachoOCR) runOCRBlocoCaixas(tasks []ocrTask) {
 	}
 	for i, task := range tasks {
 		d.registrarOCR(task, pgs[i].Texto, caixasParaJuncao(task, pgs[i].Caixas), nil)
+		// Solta as caixas da página já registrada (e as de página sem geo,
+		// que nunca serviram), em vez de prendê-las até o fim do bloco.
+		pgs[i].Caixas = nil
 	}
 }
 
