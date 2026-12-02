@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -60,7 +61,7 @@ func TestMedirRBc(t *testing.T) {
 	ctx := context.Background()
 	descarte := slog.New(slog.DiscardHandler)
 	r := novoRelatorioMedicao()
-	var ocrPorPagina, juncaoPorPagina []float64
+	var tempos temposMedidor
 	nZip := 0
 	for _, e := range entradas {
 		if e.IsDir() || !strings.EqualFold(filepath.Ext(e.Name()), ".zip") {
@@ -72,22 +73,42 @@ func TestMedirRBc(t *testing.T) {
 		if err := copiarArquivo(filepath.Join(dir, e.Name()), copia); err != nil {
 			t.Fatalf("zip %d: cópia falhou", nZip)
 		}
-		medirZip(t, ctx, &r, descarte, saida, trabalho, copia, nZip, &ocrPorPagina, &juncaoPorPagina)
+		mz := medirZip(t, ctx, &r, descarte, saida, trabalho, copia, nZip, &tempos)
 
-		// Tempo do ZIP inteiro, sem a RBc: 3 repetições, mediana.
-		cfg := &models.Config{OcrMode: "normal", CleaningLevel: "standard"}
-		var tempos []float64
-		for range 3 {
-			ini := time.Now()
-			if _, _, _, _, err := NewPipeline().ProcessarEntrada(ctx, Entrada{Kind: "zip", Caminhos: []string{copia}}, cfg, nil, nil); err != nil {
-				t.Fatalf("zip %d: ProcessarEntrada falhou", nZip)
-			}
-			tempos = append(tempos, float64(time.Since(ini).Milliseconds()))
+		// Conferência com o pipeline (R7), fora das execuções cronometradas.
+		div, err := conferirPipeline(ctx, copia, mz)
+		if err != nil {
+			t.Fatalf("zip %d: ProcessarEntrada falhou na conferência", nZip)
 		}
-		r.somar("zip.sem_rbc_ms_total", mediana(tempos))
+		r.somar("aceite.divergencias_pipeline", float64(div))
+
+		// Tempo do ZIP inteiro, com a RBc e sem ela: 3 repetições alternando
+		// a ordem, mediana de cada.
+		var com, sem []float64
+		for rep := range 3 {
+			ordem := []bool{false, true} // true: com a RBc
+			if rep%2 == 1 {
+				slices.Reverse(ordem)
+			}
+			for _, comRBc := range ordem {
+				ms, err := tempoZip(ctx, copia, comRBc)
+				if err != nil {
+					t.Fatalf("zip %d: ProcessarEntrada falhou", nZip)
+				}
+				if comRBc {
+					com = append(com, ms)
+				} else {
+					sem = append(sem, ms)
+				}
+			}
+		}
+		r.somar("zip.com_rbc_ms_total", mediana(com))
+		r.somar("zip.sem_rbc_ms_total", mediana(sem))
 	}
-	somarMediana(&r, "ocr.stdout_ms_mediana_por_pagina", ocrPorPagina)
-	somarMediana(&r, "r100m.juncao_ns_mediana_por_pagina", juncaoPorPagina)
+	somarMediana(&r, "ocr.stdout_ms_mediana_por_pagina", tempos.ocrStdout)
+	somarMediana(&r, "ocr.caixas_ms_mediana_por_pagina", tempos.ocrCaixas)
+	somarMediana(&r, "r100m.juncao_ns_mediana_por_pagina", tempos.juncaoR100m)
+	somarMediana(&r, "rbc.juncao_ns_mediana_por_pagina", tempos.juncaoRBc)
 
 	var b bytes.Buffer
 	if err := r.escrever(&b); err != nil {
@@ -100,6 +121,24 @@ func TestMedirRBc(t *testing.T) {
 	for l := range strings.SplitSeq(strings.TrimSuffix(b.String(), "\n"), "\n") {
 		t.Log(l)
 	}
+}
+
+// tempoZip mede, em ms, um ProcessarEntrada do ZIP com o OCR real, modo
+// normal, com a RBc (executarOCRComCaixas = ocr.RunOCRPaginasComCaixas) ou sem
+// ela (nil). executarOCRComCaixas volta ao valor anterior no fim.
+func tempoZip(ctx context.Context, copia string, comRBc bool) (float64, error) {
+	antigo := executarOCRComCaixas
+	defer func() { executarOCRComCaixas = antigo }()
+	executarOCRComCaixas = nil
+	if comRBc {
+		executarOCRComCaixas = ocr.RunOCRPaginasComCaixas
+	}
+	cfg := &models.Config{OcrMode: "normal", CleaningLevel: "standard"}
+	ini := time.Now()
+	if _, _, _, _, err := NewPipeline().ProcessarEntrada(ctx, Entrada{Kind: "zip", Caminhos: []string{copia}}, cfg, nil, nil); err != nil {
+		return 0, err
+	}
+	return float64(time.Since(ini).Microseconds()) / 1000, nil
 }
 
 func copiarArquivo(de, para string) error {
