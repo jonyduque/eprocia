@@ -88,6 +88,12 @@ func juntarPosicionalDetalhado(ocrText, nativo string, linhasAcima int, geo *geo
 	if geo == nil {
 		return queda(quedaSemGeo)
 	}
+	if geo.rotacao != 0 {
+		return queda(quedaRotacao) // inclui o -1 (não inteiro ou não múltiplo de 90)
+	}
+	if geo.userUnit != 1 {
+		return queda(quedaUserUnit)
+	}
 	if caixas.Largura <= 0 || caixas.Altura <= 0 {
 		return queda(quedaCaixaNaoReconhecida)
 	}
@@ -97,6 +103,11 @@ func juntarPosicionalDetalhado(ocrText, nativo string, linhasAcima int, geo *geo
 	}
 	if len(geo.linhas) != len(nat) {
 		return queda(quedaNativasDesalinhadas)
+	}
+	for i, l := range geo.linhas {
+		if strings.TrimSpace(l.texto) != nat[i] {
+			return queda(quedaNativasDesalinhadas)
+		}
 	}
 	linhasOCR := linhasDoOCR(ocrText)
 	tsv, ok := alinharTSV(linhasOCR, caixas.Palavras)
@@ -173,7 +184,8 @@ func juntarPosicionalDetalhado(ocrText, nativo string, linhasAcima int, geo *geo
 
 // alinharTSV casa as linhas do tsv (palavras seguidas com a mesma chave, na
 // ordem do arquivo) com as linhas não vazias do OCR, uma a uma (pré-condição
-// 6). false se a quantidade de linhas ou as palavras de alguma diferem.
+// 6): mesma quantidade e strings.Fields da linha do OCR igual aos textos das
+// palavras da linha do tsv. false se algo difere.
 func alinharTSV(linhasOCR []string, palavras []ocr.PalavraOCR) ([]linhaTSV, bool) {
 	var tsv []linhaTSV
 	for w := 0; w < len(palavras); {
@@ -192,6 +204,11 @@ func alinharTSV(linhasOCR []string, palavras []ocr.PalavraOCR) ([]linhaTSV, bool
 		}
 		if g >= len(tsv) || tsv[g].fim-tsv[g].inicio != len(campos) {
 			return nil, false
+		}
+		for j, c := range campos {
+			if palavras[tsv[g].inicio+j].Texto != c {
+				return nil, false
+			}
 		}
 		tsv[g].ocr = k
 		g++
