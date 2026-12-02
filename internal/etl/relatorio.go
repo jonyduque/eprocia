@@ -149,10 +149,10 @@ func (o *ocrDoZip) doDoc(i int) (func(context.Context, string, int) (string, err
 	}
 	// Sem executarOCRComCaixas, o lote com caixas fica nil e a junção na R100m.
 	var loteCaixas ocrLoteCaixas
-	if exec := executarOCRComCaixas; exec != nil {
+	if executarOCRComCaixas != nil {
 		loteCaixas = func(ctx context.Context, pdfPath string, paginas []int, aoConcluir func(int)) ([]ocr.PaginaOCR, error) {
 			return rodarLoteOCR(ctx, o, i, paginas, aoConcluir, func(aviso func(int)) ([]ocr.PaginaOCR, error) {
-				return exec(ctx, pdfPath, paginas, o.modo, aviso)
+				return executarOCRComCaixas(ctx, pdfPath, paginas, o.modo, aviso)
 			})
 		}
 	}
