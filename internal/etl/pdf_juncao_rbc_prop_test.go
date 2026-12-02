@@ -29,28 +29,41 @@ func numeroGerRBc(r *rand.Rand) string {
 	return fmt.Sprintf("%02d", r.IntN(100))
 }
 
+// tokenGerRBc sorteia uma palavra (60%), um token misto de letras e dígitos
+// (10%, como Fls12 ou n5) ou um número (30%).
 func tokenGerRBc(r *rand.Rand) string {
-	if r.IntN(10) < 6 {
+	switch k := r.IntN(10); {
+	case k < 6:
 		return palavrasGerRBc[r.IntN(len(palavrasGerRBc))]
+	case k == 6:
+		if r.IntN(2) == 0 {
+			return fmt.Sprintf("Fls%d", r.IntN(100))
+		}
+		return fmt.Sprintf("n%d", r.IntN(10))
 	}
 	return numeroGerRBc(r)
 }
 
 // defeitoOCR devolve a leitura do OCR de um token: às vezes um dígito
-// trocado, às vezes a dobra (0→O, 1→l, 5→S), quase sempre igual.
+// trocado, às vezes a dobra (0→O, 1→l, 5→S), às vezes um dígito lido como
+// letra fora da dobra (a, e, x, k), quase sempre igual.
 func defeitoOCR(r *rand.Rand, tk string) string {
 	rs := []rune(tk)
-	switch r.IntN(7) {
-	case 0:
-		var ds []int
-		for i, c := range rs {
-			if unicode.IsDigit(c) {
-				ds = append(ds, i)
-			}
+	var ds []int
+	for i, c := range rs {
+		if unicode.IsDigit(c) {
+			ds = append(ds, i)
 		}
+	}
+	switch r.IntN(8) {
+	case 0:
 		if len(ds) > 0 {
 			i := ds[r.IntN(len(ds))]
 			rs[i] = rune('0' + (int(rs[i]-'0')+1+r.IntN(9))%10)
+		}
+	case 2:
+		if len(ds) > 0 {
+			rs[ds[r.IntN(len(ds))]] = []rune("aexk")[r.IntN(4)]
 		}
 	case 1:
 		for i, c := range rs {
@@ -75,7 +88,8 @@ type paginaGerRBc struct {
 
 // gerarPaginaRBc: 1 a 5 linhas nativas de 1 a 4 tokens; cada uma com 85% de
 // chance de ter uma cópia no OCR, com defeitos, palavra a menos (8%), palavra
-// a mais (15%) e a linha deslocada para fora da faixa (10%); entre elas,
+// a mais (15%), a linha deslocada para fora da faixa (10%) e a cópia partida
+// em duas linhas do tsv na mesma altura (5%, pré-condição 3.6.2); entre elas,
 // linhas só do OCR (30%) em x = 470, fora de toda faixa.
 func gerarPaginaRBc(r *rand.Rand) paginaGerRBc {
 	var p paginaGerRBc
@@ -109,7 +123,13 @@ func gerarPaginaRBc(r *rand.Rand) paginaGerRBc {
 			if r.IntN(10) == 0 {
 				x = 470
 			}
-			p.ocr = append(p.ocr, em(x, y, strings.Join(lido, " ")))
+			ws := em(x, y, strings.Join(lido, " "))
+			if len(ws) > 1 && r.IntN(100) < 5 {
+				k := 1 + r.IntN(len(ws)-1)
+				p.ocr = append(p.ocr, ws[:k], ws[k:])
+			} else {
+				p.ocr = append(p.ocr, ws)
+			}
 		}
 	}
 	if len(p.ocr) == 0 {
