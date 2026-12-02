@@ -40,6 +40,9 @@ func TestJuntarPosicional_Quedas(t *testing.T) {
 		}, quedaNativasDesalinhadas},
 		{"palavra a mais no texto do OCR", func(s *string, _ **geometriaNativa, _ **ocr.CaixasPagina) { *s += " extra" }, quedaOCRDesalinhado},
 		{"linha a mais no texto do OCR", func(s *string, _ **geometriaNativa, _ **ocr.CaixasPagina) { *s += "\nlinha nova" }, quedaOCRDesalinhado},
+		{"linha a mais no tsv", func(_ *string, _ **geometriaNativa, cx **ocr.CaixasPagina) {
+			(*cx).Palavras = append((*cx).Palavras, ocr.PalavraOCR{Bloco: 9, Paragrafo: 1, Linha: 1, Esq: 100, Topo: 100, Larg: 30, Alt: 20, Texto: "extra"})
+		}, quedaOCRDesalinhado},
 	}
 	for _, c := range casos {
 		t.Run(c.nome, func(t *testing.T) {
@@ -82,16 +85,35 @@ func TestJuntarPosicional_EntradaHostil(t *testing.T) {
 	ocrText, cx := paginaOCRT(em(72, 500, strings.TrimSpace(strings.Repeat("palavra 2O25 ", 10000))))
 	comPrazo(t, func() { juntarPosicional(ocrText, nativo, 0, geo, cx) })
 
-	ocrText, cx = paginaOCRT(imagemRBc, em(72, 100, "Assinado em 06/11/2025"))
-	nativo, geo = geoT(natT{texto: "Assinado em 05/11/2025", x: 72, y: 100})
-	for _, mudar := range []func(){
-		func() { geo.linhas[0].tam = 0 },
-		func() { geo.linhas[0].tam = math.NaN() },
-		func() { geo.linhas[0].x1 = math.Inf(1) },
-		func() { cx.Largura, cx.Altura = 0, 0 },
-		func() { cx.Palavras = nil },
+	// Cada mudança parte de uma página nova, sem acumular: a linha com número
+	// absurdo não é elegível (3.4) e a página não troca nada.
+	for nome, mudar := range map[string]func(g *geometriaNativa, c *ocr.CaixasPagina){
+		"tam 0":        func(g *geometriaNativa, _ *ocr.CaixasPagina) { g.linhas[0].tam = 0 },
+		"tam NaN":      func(g *geometriaNativa, _ *ocr.CaixasPagina) { g.linhas[0].tam = math.NaN() },
+		"x1 infinito":  func(g *geometriaNativa, _ *ocr.CaixasPagina) { g.linhas[0].x1 = math.Inf(1) },
+		"imagem 0x0":   func(_ *geometriaNativa, c *ocr.CaixasPagina) { c.Largura, c.Altura = 0, 0 },
+		"sem palavras": func(_ *geometriaNativa, c *ocr.CaixasPagina) { c.Palavras = nil },
 	} {
-		mudar()
-		comPrazo(t, func() { juntarPosicional(ocrText, nativo, 0, geo, cx) })
+		ocrText, cx := paginaOCRT(imagemRBc, em(72, 100, "Assinado em 06/11/2025"))
+		nativo, geo := geoT(natT{texto: "Assinado em 05/11/2025", x: 72, y: 100})
+		mudar(geo, cx)
+		var res resultadoRBc
+		comPrazo(t, func() { res = juntarPosicionalDetalhado(ocrText, nativo, 0, geo, cx) })
+		if want := juntarOCRComNativo(ocrText, nativo, 0); res.trocadas != nil || res.saida != want {
+			t.Errorf("%s: trocadas = %v, saída = %q; quero nada trocado e a saída da R100m %q", nome, res.trocadas, res.saida, want)
+		}
+	}
+}
+
+// Guarda de 3.3: imagem de 0x0 pixels nunca é a caixa renderizada, nem
+// contra uma MediaBox de 0x0 (a escala seria 0/0).
+func TestJuntarPosicional_CaixaZero(t *testing.T) {
+	ocrText, cx := paginaOCRT(imagemRBc, em(72, 100, "Assinado em 06/11/2025"))
+	nativo, geo := geoT(natT{texto: "Assinado em 05/11/2025", x: 72, y: 100})
+	geo.caixaMedia = caixa{}
+	cx.Largura, cx.Altura = 0, 0
+	res := juntarPosicionalDetalhado(ocrText, nativo, 0, geo, cx)
+	if res.queda != quedaCaixaNaoReconhecida || res.saida != juntarOCRComNativo(ocrText, nativo, 0) {
+		t.Fatalf("queda = %d, saída = %q; quero quedaCaixaNaoReconhecida e a saída da R100m", res.queda, res.saida)
 	}
 }

@@ -205,6 +205,18 @@ func TestJuntarPosicional_Casos(t *testing.T) {
 	}
 }
 
+// Contiguidade (3.6.3): a palavra no meio do campo, fora da faixa (alta
+// demais), não é atribuída, mesmo tendo par na linha nativa; o campo fica
+// partido e a linha não troca.
+func TestJuntarPosicional_CampoNaoContiguo(t *testing.T) {
+	ocrText, cx := paginaOCRT(imagemRBc, slices.Concat(em(72, 100, "Assinado"), []palT{{"XYZ", 123, 95, 30}}, em(180, 100, "em 06/11/2025")))
+	nativo, geo := geoT(natT{texto: "Assinado XYZ em 05/11/2025 pelo servidor", x: 72, y: 100})
+	res := juntarPosicionalDetalhado(ocrText, nativo, 0, geo, cx)
+	if want := juntarOCRComNativo(ocrText, nativo, 0); res.queda != quedaNenhuma || res.trocadas != nil || res.saida != want {
+		t.Fatalf("queda = %d, trocadas = %v, saída = %q; quero nada trocado e a saída da R100m %q", res.queda, res.trocadas, res.saida, want)
+	}
+}
+
 // Os pares devolvidos são os do campo trocado, na ordem do campo.
 func TestJuntarPosicional_ParesDoCampo(t *testing.T) {
 	ocrText, cx := paginaOCRT(imagemRBc, em(72, 100, "Ano 2O25 06"))
