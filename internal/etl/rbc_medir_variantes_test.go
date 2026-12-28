@@ -53,7 +53,8 @@ var sufixosVariante = []string{
 	"pares_aproximados",            // pares feitos pela etapa aproximada
 	"pedacos_mantidos",             // pedaços do OCR sem par mantidos junto da linha
 	"linhas_trocadas_sem_par",      // linhas trocadas com algum pedaço sem par mantido
-	"conferencia_erro",             // pedacosTirados recusou a saída (deve ficar em 0)
+	"conferencia_erro",             // pedacosTirados recusou a saída (deve ficar em 0; reprova)
+	"conferencia_p4_erro",          // conferirP4 recusou as trocadas/inseridas declaradas (deve ficar em 0; reprova)
 }
 
 // chavesMedidorVar: todas as chaves var.*, gravadas com 0 quando nada foi
@@ -373,9 +374,11 @@ func distanciaEdicao(a, b string) int {
 // variante é a da RBc onde a RBc não é avaliada (reserva ou sem nativo), para
 // os totais de repetidas, bytes e fichas perdidas valerem sobre as mesmas
 // páginas que os da RBc; as contagens por linha e 8.3.2 só saem onde a RBc é
-// avaliada, como as dela. divergente: a variante sem opção difere da RBc (a
-// medição das variantes não vale; o chamador reprova).
-func somarVariantes(r *relatorioMedicao, tarefa ocrTask, txt, saidaRBc string, comOCR bool, caixas *ocr.CaixasPagina) (divergente bool) {
+// avaliada, como as dela. falhas: um texto fixo (sem texto da página) por
+// conferência que falhou: a variante sem opção difere da RBc, ou a P4 ou os
+// pedaços tirados recusaram uma variante. Com falha, a medição das variantes
+// não vale e o chamador reprova.
+func somarVariantes(r *relatorioMedicao, tarefa ocrTask, txt, saidaRBc string, comOCR bool, caixas *ocr.CaixasPagina) (falhas []string) {
 	nativo := tarefa.fallback
 	avaliada := comOCR && nativo != ""
 	nat := linhasNativas(nativo)
@@ -385,7 +388,7 @@ func somarVariantes(r *relatorioMedicao, tarefa ocrTask, txt, saidaRBc string, c
 		base := juntarVarianteMedidor(txt, nativo, tarefa.linhasAcima, tarefa.geo, caixas, opcoesVariante{})
 		if !mesmaRBc(base, juntarPosicionalDetalhado(txt, nativo, tarefa.linhasAcima, tarefa.geo, caixas)) {
 			r.somar("var.conferencia_base_divergente", 1)
-			divergente = true
+			falhas = append(falhas, "a variante sem opção difere da RBc")
 		}
 	}
 	for _, v := range variantesMedidor {
@@ -402,9 +405,14 @@ func somarVariantes(r *relatorioMedicao, tarefa ocrTask, txt, saidaRBc string, c
 			if len(res.trocadas) > 0 {
 				r.somar(p+"paginas_agiu", 1)
 			}
+			if err := conferirP4(txt, nat, res.comoRBc()); err != nil {
+				r.somar(p+"conferencia_p4_erro", 1)
+				falhas = append(falhas, v.nome+": a conferência P4 falhou")
+			}
 			tirados, trazidos, err := pedacosTirados(txt, nat, res.comoRBc())
 			if err != nil {
 				r.somar(p+"conferencia_erro", 1)
+				falhas = append(falhas, v.nome+": a conferência dos pedaços tirados falhou")
 			} else {
 				r.somar(p+"palavras_ocr_tiradas_sem_par", float64(semParOraculo(tirados, trazidos)))
 			}
@@ -417,7 +425,7 @@ func somarVariantes(r *relatorioMedicao, tarefa ocrTask, txt, saidaRBc string, c
 			r.somar(p+"paginas_saida_diferente_rbc", 1)
 		}
 	}
-	return divergente
+	return falhas
 }
 
 // juntarVarianteMedidor é a junção que somarVariantes usa; o teste da

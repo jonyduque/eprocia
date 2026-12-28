@@ -19,6 +19,10 @@ import (
 //
 // 2. diag2.ocr_fichas_fora_do_nativo.*: páginas da junção cujo OCR (o .txt, a
 // entrada da RBc) tem ficha que não aparece nenhuma vez no nativo da página.
+// Limite: só as páginas da junção (motivoImagemDescoberta), as únicas que o
+// medidor manda ao OCR e guarda no cache. As outras páginas que vão ao OCR no
+// pipeline (texto curto, ilegível, isca) não entram: cobri-las pediria OCR
+// novo delas, fora do custo desta etapa.
 
 const (
 	diag2Invisivel  = "invisivel"   // algum trecho em modo de renderização 3 ou 7
@@ -50,7 +54,7 @@ type infoLinhaNativa struct {
 
 // infoLinhasDaPagina relê os trechos da página e devolve, por linha emitida
 // (na ordem de montar), o texto e os motivos de inelegibilidade. nil se a
-// leitura falha.
+// leitura falha (erro ou pânico) ou se a página não emite linha nenhuma.
 func infoLinhasDaPagina(page pdf.Page) (out []infoLinhaNativa) {
 	defer func() {
 		if rec := recover(); rec != nil {
@@ -119,8 +123,10 @@ func somarDiag2Inelegivel(r *relatorioMedicao, p diagPagina, i int) {
 	r.somar("diag2.inelegivel."+classeInelegivel(pos, info), 1)
 }
 
-// somarDiag2Fichas conta a página se o OCR tem ficha que não aparece no nativo,
-// e quantas são (com repetição e distintas).
+// somarDiag2Fichas conta a página da junção se o OCR tem ficha que não aparece
+// no nativo, e quantas são: com repetição (fichas) e distintas na página
+// (distintas; somadas entre páginas, então a mesma ficha em duas páginas
+// conta duas vezes).
 func somarDiag2Fichas(r *relatorioMedicao, nativo, ocrText string) {
 	noNat := contarFichas(fichasDoTexto(emNFC(nativo)))
 	fora, distintas := 0, 0

@@ -417,27 +417,73 @@ func TestMedirPaginaJuncao_Etapa1NaoMudaChavesAntigas(t *testing.T) {
 	}
 }
 
-// A conferência base pega uma variante sem opção que difere da RBc.
-func TestSomarVariantes_ConferenciaBase(t *testing.T) {
+// paginaConferencia: a página do caso 02 (data lida errada), com a tarefa e a
+// saída da RBc.
+func paginaConferencia() (ocrTask, string, string, bool, *ocr.CaixasPagina) {
 	txt, cx := paginaOCRT(imagemRBc, em(72, 100, "Assinado em 06/11/2025"))
 	nativo, geo := geoT(assinadoVar)
 	task := ocrTask{pageNum: 1, fallback: nativo, motivo: motivoImagemDescoberta, geo: geo}
 	saidaRBc, comOCR := conteudoAposOCRComCaixas(task, txt, cx)
+	return task, txt, saidaRBc, comOCR, cx
+}
 
-	r := novoRelatorioMedicao()
-	if somarVariantes(&r, task, txt, saidaRBc, comOCR, cx) || r.valores["var.conferencia_base_divergente"] != 0 {
-		t.Fatalf("a variante sem opção divergiu da RBc: %v", r.valores["var.conferencia_base_divergente"])
-	}
-
+// trocarJuncaoVariante troca juntarVarianteMedidor até o fim do teste: estraga
+// muda o resultado da variante de opções op (as outras ficam corretas).
+func trocarJuncaoVariante(t *testing.T, alvo opcoesVariante, estraga func(*resultadoVariante)) {
 	antiga := juntarVarianteMedidor
-	defer func() { juntarVarianteMedidor = antiga }()
+	t.Cleanup(func() { juntarVarianteMedidor = antiga })
 	juntarVarianteMedidor = func(ocrText, nativo string, linhasAcima int, geo *geometriaNativa, caixas *ocr.CaixasPagina, op opcoesVariante) resultadoVariante {
 		res := antiga(ocrText, nativo, linhasAcima, geo, caixas, op)
-		res.saida += "!"
+		if op == alvo {
+			estraga(&res)
+		}
 		return res
 	}
+}
+
+// A conferência base pega uma variante sem opção que difere da RBc.
+func TestSomarVariantes_ConferenciaBase(t *testing.T) {
+	task, txt, saidaRBc, comOCR, cx := paginaConferencia()
+	r := novoRelatorioMedicao()
+	if f := somarVariantes(&r, task, txt, saidaRBc, comOCR, cx); len(f) != 0 {
+		t.Fatalf("falhas na página correta: %q", f)
+	}
+	trocarJuncaoVariante(t, opcoesVariante{}, func(res *resultadoVariante) { res.saida += "!" })
 	r = novoRelatorioMedicao()
-	if !somarVariantes(&r, task, txt, saidaRBc, comOCR, cx) || r.valores["var.conferencia_base_divergente"] != 1 {
-		t.Errorf("variante quebrada: divergência %v, quero 1", r.valores["var.conferencia_base_divergente"])
+	if f := somarVariantes(&r, task, txt, saidaRBc, comOCR, cx); len(f) != 1 || r.valores["var.conferencia_base_divergente"] != 1 {
+		t.Errorf("variante quebrada: falhas %q, divergência %v; quero 1 e 1", f, r.valores["var.conferencia_base_divergente"])
+	}
+}
+
+// Uma linha declarada trocada que não está na saída reprova a P4 da variante
+// (a 8.3.2 dela confiaria na troca declarada).
+func TestSomarVariantes_ConferenciaP4(t *testing.T) {
+	task, txt, saidaRBc, comOCR, cx := paginaConferencia()
+	alvo := variantesMedidor[0].op
+	trocarJuncaoVariante(t, alvo, func(res *resultadoVariante) { res.saida = "TEXTO DA IMAGEM" })
+	r := novoRelatorioMedicao()
+	f := somarVariantes(&r, task, txt, saidaRBc, comOCR, cx)
+	p := "var." + variantesMedidor[0].nome + "."
+	if len(f) != 1 || r.valores[p+"conferencia_p4_erro"] != 1 {
+		t.Errorf("falhas %q, %sconferencia_p4_erro %v; quero 1 e 1", f, p, r.valores[p+"conferencia_p4_erro"])
+	}
+	for _, v := range variantesMedidor[1:] {
+		if n := r.valores["var."+v.nome+".conferencia_p4_erro"]; n != 0 {
+			t.Errorf("%s: conferencia_p4_erro %v, quero 0", v.nome, n)
+		}
+	}
+}
+
+// Uma saída com pedaço que nem o OCR nem as linhas nativas explicam reprova a
+// conferência dos pedaços tirados.
+func TestSomarVariantes_ConferenciaTirados(t *testing.T) {
+	task, txt, saidaRBc, comOCR, cx := paginaConferencia()
+	alvo := variantesMedidor[1].op
+	trocarJuncaoVariante(t, alvo, func(res *resultadoVariante) { res.saida += "\nZZZZ" })
+	r := novoRelatorioMedicao()
+	f := somarVariantes(&r, task, txt, saidaRBc, comOCR, cx)
+	p := "var." + variantesMedidor[1].nome + "."
+	if len(f) != 1 || r.valores[p+"conferencia_erro"] != 1 {
+		t.Errorf("falhas %q, %sconferencia_erro %v; quero 1 e 1", f, p, r.valores[p+"conferencia_erro"])
 	}
 }

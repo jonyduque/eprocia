@@ -55,11 +55,20 @@ func TestInfoLinhasDaPagina(t *testing.T) {
 	quero := map[string]infoLinhaNativa{
 		"Invisivel": {invisivel: true}, "Girada": {girada: true}, "Modo7": {invisivel: true}, "Normal": {},
 	}
+	vistas := map[string]bool{}
+	defer func() {
+		for texto := range quero {
+			if !vistas[texto] {
+				t.Errorf("linha %q não apareceu na geometria", texto)
+			}
+		}
+	}()
 	for i, l := range m.geo.linhas {
 		w, ok := quero[l.texto]
 		if !ok {
 			continue
 		}
+		vistas[l.texto] = true
 		if info[i].invisivel != w.invisivel || info[i].girada != w.girada {
 			t.Errorf("%s: %+v, quero invisível %t, girada %t", l.texto, info[i], w.invisivel, w.girada)
 		}

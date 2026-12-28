@@ -763,8 +763,8 @@ func medirPaginaJuncaoComInfo(t *testing.T, r *relatorioMedicao, tarefa ocrTask,
 	somarDiagRBc(r, diagPagina{tarefa: tarefa, texto: texto, txt: txt, saidaR100m: saidaR100m, saidaRBc: saidaRBc,
 		reserva: reserva, comOCR: comOCR, caixas: caixas, linhasInfo: linhasInfo})
 	if medirEtapa1 {
-		if somarVariantes(r, tarefa, txt, saidaRBc, comOCR, caixas) {
-			t.Errorf("página da junção %d: a variante sem opção difere da RBc", n)
+		for _, f := range somarVariantes(r, tarefa, txt, saidaRBc, comOCR, caixas) {
+			t.Errorf("página da junção %d: %s", n, f)
 		}
 		somarDiag2Fichas(r, nativo, txt)
 		if tarefa.geo != nil && linhasInfo == nil {
