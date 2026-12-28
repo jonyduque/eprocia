@@ -96,6 +96,7 @@ type diagPagina struct {
 	saidaR100m, saidaRBc string
 	reserva, comOCR      bool // reserva pelo stdout; comOCR da RBc
 	caixas               *ocr.CaixasPagina
+	linhasInfo           []infoLinhaNativa // diag2: por linha nativa; nil sem a informação
 }
 
 // somarDiagRBc soma as chaves diag.* de uma página. As condições seguem as das
@@ -133,6 +134,9 @@ func somarDiagRBc(r *relatorioMedicao, p diagPagina) {
 	for _, i := range insR100m {
 		classe := classeLinhaInserida(i, avaliada, res, campos)
 		r.somar("diag.ins_r100m."+classe, 1)
+		if classe == diagInelegivel && medirEtapa1 {
+			somarDiag2Inelegivel(r, p, i)
+		}
 		if classe == diagTrocada || classe == diagQueda || classe == diagOutra {
 			continue
 		}

@@ -360,6 +360,9 @@ func TestMedidor_CacheEMediana(t *testing.T) {
 type paginaMedida struct {
 	pg     int
 	tarefa ocrTask
+	// linhasInfo: modo de renderização e giro de cada linha nativa, alinhados
+	// com tarefa.geo.linhas (diag2); nil sem a informação.
+	linhasInfo []infoLinhaNativa
 }
 
 // temposMedidor junta os tempos por página que viram medianas no relatório.
@@ -510,7 +513,11 @@ func paginasDaJuncao(dados []byte, descarte *slog.Logger) ([]paginaMedida, bool)
 		if err != nil || !an.precisaOcr || an.motivo != motivoImagemDescoberta {
 			continue
 		}
-		out = append(out, paginaMedida{pg: i + 1, tarefa: tarefaDaAnalise(i+1, an)})
+		pm := paginaMedida{pg: i + 1, tarefa: tarefaDaAnalise(i+1, an)}
+		if pm.tarefa.geo != nil {
+			pm.linhasInfo = alinharInfoLinhas(infoLinhasDaPagina(p), pm.tarefa.geo)
+		}
+		out = append(out, pm)
 	}
 	return out, true
 }
@@ -587,7 +594,7 @@ func medirPDF(t *testing.T, ctx context.Context, r *relatorioMedicao, saida stri
 			mz.cache[soma] = make(map[int]entradaCacheOCR)
 		}
 		for i, p := range bloco {
-			conteudo := medirPaginaJuncao(t, r, p.tarefa, entradas[i], tempos)
+			conteudo := medirPaginaJuncaoComInfo(t, r, p.tarefa, p.linhasInfo, entradas[i], tempos)
 			mz.cache[soma][p.pg] = entradas[i]
 			k := chaveDaTarefa(p.tarefa)
 			mz.esperado[k] = append(mz.esperado[k], conteudo)
@@ -686,6 +693,13 @@ func palavrasDiferentes(a, b string) int {
 // (conteudoAposOCRComCaixas).
 func medirPaginaJuncao(t *testing.T, r *relatorioMedicao, tarefa ocrTask, e entradaCacheOCR, tempos *temposMedidor) string {
 	t.Helper()
+	return medirPaginaJuncaoComInfo(t, r, tarefa, nil, e, tempos)
+}
+
+// medirPaginaJuncaoComInfo é medirPaginaJuncao com a informação das linhas
+// nativas para diag2 (linhasInfo, alinhada com tarefa.geo.linhas, ou nil).
+func medirPaginaJuncaoComInfo(t *testing.T, r *relatorioMedicao, tarefa ocrTask, linhasInfo []infoLinhaNativa, e entradaCacheOCR, tempos *temposMedidor) string {
+	t.Helper()
 	r.somar("paginas_juncao", 1)
 	n := int(r.valores["paginas_juncao"]) // número da página no relatório, nunca o texto
 	nativo, texto := tarefa.fallback, e.TextoStdout
@@ -747,7 +761,16 @@ func medirPaginaJuncao(t *testing.T, r *relatorioMedicao, tarefa ocrTask, e entr
 	}
 	r.somar("info.pedaco_curto_a_menos", float64(curtosAMenos(pedSaida, pedSaidaRBc)))
 	somarDiagRBc(r, diagPagina{tarefa: tarefa, texto: texto, txt: txt, saidaR100m: saidaR100m, saidaRBc: saidaRBc,
-		reserva: reserva, comOCR: comOCR, caixas: caixas})
+		reserva: reserva, comOCR: comOCR, caixas: caixas, linhasInfo: linhasInfo})
+	if medirEtapa1 {
+		if somarVariantes(r, tarefa, txt, saidaRBc, comOCR, caixas) {
+			t.Errorf("página da junção %d: a variante sem opção difere da RBc", n)
+		}
+		somarDiag2Fichas(r, nativo, txt)
+		if tarefa.geo != nil && linhasInfo == nil {
+			r.somar("diag2.paginas_sem_info_linhas", 1)
+		}
+	}
 
 	// As contagens da RBc só onde ela foi avaliada: sem a reserva e com nativo.
 	if !comOCR || nativo == "" {
@@ -914,6 +937,11 @@ func novoRelatorioMedicao() relatorioMedicao {
 	var r relatorioMedicao
 	for _, k := range slices.Concat(chavesMedidorR100m, chavesMedidorRBc, chavesMedidorDiag) {
 		r.somar(k, 0)
+	}
+	if medirEtapa1 {
+		for _, k := range slices.Concat(chavesMedidorVar, chavesMedidorDiag2) {
+			r.somar(k, 0)
+		}
 	}
 	return r
 }
