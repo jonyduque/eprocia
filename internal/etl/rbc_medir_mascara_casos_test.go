@@ -467,7 +467,8 @@ func TestMascara_PontaAPontaOCRReal(t *testing.T) {
 	}
 	// As perdas separadas somam o teto, e a página pintada tem o tsv do OCR cheio.
 	if soma := v["mascara.ocr_cheio_perdidas_sob_mascara"] + v["mascara.ocr_cheio_perdidas_fora_mascara"] +
-		v["mascara.ocr_cheio_descontadas_par"] + v["mascara.ocr_cheio_perdidas_sem_mascara"]; soma != v["mascara.ocr_cheio_perdidas"] || v["mascara.ocr_cheio_paginas_sem_tsv"] != 0 {
+		v["mascara.ocr_cheio_descontadas_par_sob_mascara"] + v["mascara.ocr_cheio_descontadas_par_fora_mascara"] +
+		v["mascara.ocr_cheio_perdidas_sem_mascara"] + v["mascara.ocr_cheio_perdidas_erro_bloco"]; soma != v["mascara.ocr_cheio_perdidas"] || v["mascara.ocr_cheio_paginas_sem_tsv"] != 0 {
 		t.Errorf("perdas separadas somam %v, teto %v, sem tsv %v", soma, v["mascara.ocr_cheio_perdidas"], v["mascara.ocr_cheio_paginas_sem_tsv"])
 	}
 	if v["mascara.fichas_nativas_perdidas"] != 0 || v["mascara.paginas_ocr_sem_posicao"] != 0 || v["mascara.bytes"] == 0 {
@@ -544,8 +545,10 @@ func TestMedirMascaraPDF_BlocoComErro(t *testing.T) {
 		t.Errorf("mascara.bytes = %v, quero o da RBc (%d)", v["mascara.bytes"], len(saidaRBcCaso02))
 	}
 	// O 06 do OCR cheio não está na saída da RBc (05) nem no nativo.
-	if v["mascara.ocr_cheio_perdidas_sem_mascara"] != 1 || v["mascara.ocr_cheio_perdidas_sem_mascara_digito"] != 1 ||
-		v["mascara.ocr_cheio_perdidas_sem_mascara_paginas"] != 1 || v["mascara.ocr_cheio_perdidas_sob_mascara"] != 0 {
+	// As perdas da página de bloco com erro têm chave própria.
+	if v["mascara.ocr_cheio_perdidas_erro_bloco"] != 1 || v["mascara.ocr_cheio_perdidas_erro_bloco_digito"] != 1 ||
+		v["mascara.ocr_cheio_perdidas_erro_bloco_paginas"] != 1 || v["mascara.ocr_cheio_perdidas_sem_mascara"] != 0 ||
+		v["mascara.ocr_cheio_perdidas_sob_mascara"] != 0 {
 		t.Errorf("perdas: %v", v)
 	}
 }
@@ -621,23 +624,23 @@ func TestSepararPerdasOCRCheio(t *testing.T) {
 	}}
 	ocrCheio := "2O25\nfantasma\ncarimbo\n4471\nprocesso"
 	got := separarPerdasOCRCheio(ocrCheio, cx, "Data 2025", "Data 2025\nprocesso", plano, geo, 150, 300)
-	quero := perdasOCRCheio{sob: 2, sobDig: 1, fora: 1, foraDig: 0, desc: 1, descDig: 1}
+	quero := perdasOCRCheio{sob: 2, sobDig: 1, fora: 1, foraDig: 0, descFora: 1, descForaDig: 1}
 	if got != quero {
 		t.Errorf("perdas = %+v, quero %+v", got, quero)
 	}
 	// O total bate com o teto.
-	if total, _ := ocrCheioPerdidas(ocrCheio, "Data 2025", "Data 2025\nprocesso"); total != got.sob+got.fora+got.desc {
-		t.Errorf("teto %d, soma %d", total, got.sob+got.fora+got.desc)
+	if total, _ := ocrCheioPerdidas(ocrCheio, "Data 2025", "Data 2025\nprocesso"); total != got.sob+got.fora+got.descSob+got.descFora {
+		t.Errorf("teto %d, soma %d", total, got.sob+got.fora+got.descSob+got.descFora)
 	}
 	// Girada: sem dono, nada descontado.
 	g90 := *geo
 	g90.rotacao = 90
-	if got := separarPerdasOCRCheio(ocrCheio, cx, "Data 2025", "Data 2025\nprocesso", plano, &g90, 150, 300); got.desc != 0 || got.fora != 2 {
+	if got := separarPerdasOCRCheio(ocrCheio, cx, "Data 2025", "Data 2025\nprocesso", plano, &g90, 150, 300); got.descFora != 0 || got.fora != 2 || !got.semDescontoRotacao {
 		t.Errorf("girada: %+v", got)
 	}
 	// Sem tsv ou com tsv de outro tamanho: tudo fora.
 	for _, c := range []*ocr.CaixasPagina{nil, {Largura: 100, Altura: 300, Palavras: cx.Palavras}} {
-		if got := separarPerdasOCRCheio(ocrCheio, c, "Data 2025", "Data 2025\nprocesso", plano, geo, 150, 300); !got.semTSV || got.fora != 4 || got.sob != 0 || got.desc != 0 {
+		if got := separarPerdasOCRCheio(ocrCheio, c, "Data 2025", "Data 2025\nprocesso", plano, geo, 150, 300); !got.semTSV || got.fora != 4 || got.sob != 0 || got.descFora != 0 || got.semDescontoRotacao {
 			t.Errorf("sem tsv: %+v", got)
 		}
 	}
@@ -648,6 +651,21 @@ func TestSepararPerdasOCRCheio(t *testing.T) {
 	}}
 	if got := separarPerdasOCRCheio("selo\nselo", cx2, "", "selo", plano, geo, 150, 300); got.sob != 1 || got.fora != 0 {
 		t.Errorf("ordem sob primeiro: %+v", got)
+	}
+	// Cada pedaço nativo desconta uma ocorrência só: o 2025 lido certo gasta o
+	// 2025 nativo, e o 2024 da imagem na mesma faixa (sob a máscara) é perda.
+	faixa := func(topo int, texto string) ocr.PalavraOCR {
+		return ocr.PalavraOCR{Bloco: 1, Paragrafo: 1, Linha: 1, Esq: 30, Topo: topo, Larg: 40, Alt: 16, Texto: texto}
+	}
+	planoFaixa := planoMascara{b: b, rets: []retPx{{0, 70, 150, 100}}}
+	cx3 := &ocr.CaixasPagina{Largura: 150, Altura: 300, Palavras: []ocr.PalavraOCR{faixa(78, "2025"), faixa(80, "2024")}}
+	if got := separarPerdasOCRCheio("2025 2024", cx3, "Data 2025", "Data 2025", planoFaixa, geo, 150, 300); got.sob != 1 || got.sobDig != 1 || got.descSob != 0 {
+		t.Errorf("pedaço gasto pela ocorrência certa: %+v", got)
+	}
+	// Duas leituras erradas do mesmo 2025: uma descontada, a outra perda.
+	cx4 := &ocr.CaixasPagina{Largura: 150, Altura: 300, Palavras: []ocr.PalavraOCR{faixa(78, "2O25"), faixa(80, "2O25")}}
+	if got := separarPerdasOCRCheio("2O25 2O25", cx4, "Data 2025", "Data 2025", planoFaixa, geo, 150, 300); got.descSob != 1 || got.descSobDig != 1 || got.sob != 1 {
+		t.Errorf("um pedaço, duas ocorrências: %+v", got)
 	}
 }
 
@@ -684,5 +702,25 @@ func TestSomarMascaraPagina_SemMascaraUsaRBc(t *testing.T) {
 	}
 	if r.valores["info.mascara.ocr_ms_total"] != 0 || r.valores["mascara.linhas_nativas_pintadas"] != 0 {
 		t.Errorf("página sem máscara somou tempo ou linhas: %v", r.valores)
+	}
+}
+
+// A página pintada com /Rotate 90 conta em paginas_sem_desconto_rotacao; a sem
+// rotação, não.
+func TestSomarMascaraPagina_SemDescontoRotacao(t *testing.T) {
+	nativo, geo := geoMascaraT(linhaNativaPos{texto: "visivel", x0: 50, x1: 200, y: 700, tam: 10, elegivel: true})
+	g90 := *geo
+	g90.rotacao = 90
+	r := novoRelatorioMedicao()
+	iniciarChavesMascara(&r, &configMascara{folgaPx: 2})
+	for _, c := range []struct {
+		g         *geometriaNativa
+		larg, alt int
+	}{{&g90, 1754, 1240}, {geo, 1240, 1754}} {
+		p := paginaParaMascara{p: paginaMedida{pg: 1, tarefa: ocrTask{pageNum: 1, fallback: nativo, geo: c.g, motivo: motivoImagemDescoberta}}}
+		somarMascaraPagina(&r, p, entradaMascara{Versao: versaoCacheMascara, Larg: c.larg, Alt: c.alt}, 2)
+	}
+	if got := r.valores["mascara.ocr_cheio_paginas_sem_desconto_rotacao"]; got != 1 {
+		t.Errorf("paginas_sem_desconto_rotacao = %v, quero 1", got)
 	}
 }

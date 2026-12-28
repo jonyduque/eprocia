@@ -99,6 +99,9 @@ var chavesMedidorMascara = func() []string {
 		"info.mascara.ocr_ms_total",        // OCR mascarado (render, pintura, tesseract), uma medição
 		"info.mascara.ocr_normal_ms_total", // RunOCRPaginasComCaixas das mesmas páginas, uma medição
 		"info.mascara.ocr_normal_falhou",   // páginas cujo OCR normal falhou: fora dos dois tempos
+		// Páginas pintadas com /Rotate diferente de 0: sem dono, nenhuma perda
+		// foi descontada.
+		"mascara.ocr_cheio_paginas_sem_desconto_rotacao",
 	}
 	// Perdas do OCR cheio separadas (ver separarPerdasOCRCheio), cada uma com
 	// as fichas com dígito e as páginas afetadas.
@@ -111,12 +114,15 @@ var chavesMedidorMascara = func() []string {
 	return ks
 }()
 
-// chavesPerdas: sob_mascara (a palavra do OCR cheio tem o centro dentro de
-// uma caixa pintada), fora_mascara (o resto, nas páginas pintadas),
-// descontadas_par (perdida, mas com par numa ficha nativa da mesma faixa: é o
-// nativo mal lido pelo OCR cheio) e sem_mascara (páginas com a saída da RBc:
-// sem máscara ou bloco com erro).
-var chavesPerdas = []string{"perdidas_sob_mascara", "perdidas_fora_mascara", "descontadas_par", "perdidas_sem_mascara"}
+// chavesPerdas: perdidas_sob_mascara (a palavra do OCR cheio tem o centro
+// dentro de uma caixa pintada) e perdidas_fora_mascara (o resto, nas páginas
+// pintadas); descontadas_par_sob_mascara e descontadas_par_fora_mascara
+// (perdida, mas com par num pedaço nativo da mesma faixa ainda não gasto: é o
+// nativo mal lido pelo OCR cheio); perdidas_sem_mascara (páginas sem máscara,
+// com a saída da RBc) e perdidas_erro_bloco (páginas de bloco com erro, também
+// com a saída da RBc). As seis somam mascara.ocr_cheio_perdidas.
+var chavesPerdas = []string{"perdidas_sob_mascara", "perdidas_fora_mascara", "descontadas_par_sob_mascara",
+	"descontadas_par_fora_mascara", "perdidas_sem_mascara", "perdidas_erro_bloco"}
 
 // iniciarChavesMascara grava as chaves da etapa 2 com 0 e a folga usada.
 func iniciarChavesMascara(r *relatorioMedicao, c *configMascara) {
@@ -399,8 +405,9 @@ func ocrCheioPerdidas(ocrCheio, nativo, saida string) (total, digito int) {
 
 // perdasOCRCheio: as perdas do OCR cheio de uma página pintada, separadas.
 type perdasOCRCheio struct {
-	sob, sobDig, fora, foraDig, desc, descDig int
-	semTSV                                    bool
+	sob, sobDig, fora, foraDig                 int
+	descSob, descSobDig, descFora, descForaDig int
+	semTSV, semDescontoRotacao                 bool
 }
 
 // separarPerdasOCRCheio reparte as fichas perdidas de ocrCheioPerdidas (o
@@ -409,12 +416,17 @@ type perdasOCRCheio struct {
 // da caixa dela cai dentro de um retângulo pintado. As perdidas de uma ficha
 // vão primeiro às ocorrências sob a máscara (conservador para o risco que a
 // etapa mede) e depois às outras, na ordem do tsv. Uma ocorrência perdida
-// cujo dono (atribuirPalavras, a faixa de uma linha nativa) tem um pedaço que
-// casa com ela pelo pareamento da RBc (igual, dobrado ou dígito mal lido) é
-// descontada: é o nativo mal lido pelo OCR cheio, e o nativo está na saída.
-// O desconto ignora o consumo dos pedaços (uma ficha nativa pode descontar
-// mais de uma ocorrência). Com /Rotate diferente de 0 não há dono (a
-// atribuição da RBc não gira) e nada é descontado. Sem tsv, ou com tsv de
+// cujo dono (atribuirPalavras, a faixa de uma linha nativa) tem um pedaço
+// ainda não gasto que casa com ela pelo pareamento da RBc (igual, dobrado ou
+// dígito mal lido) é descontada: é o nativo mal lido pelo OCR cheio, e o
+// nativo está na saída. Os pedaços de cada faixa são um multiconjunto: cada
+// um desconta uma ocorrência só, e as ocorrências não perdidas da faixa gastam
+// o seu primeiro (um 2025 lido certo gasta o 2025 nativo, e um 2024 da imagem
+// na mesma faixa não é descontado). A ordem de gasto: as não perdidas, depois
+// as perdidas sob a máscara, depois as de fora; cada uma pega o primeiro
+// pedaço livre por igual, depois dobra, depois dígito. Com /Rotate diferente
+// de 0 não há dono (a atribuição da RBc não gira), nada é descontado e
+// semDescontoRotacao é true. Sem tsv, ou com tsv de
 // outro tamanho de imagem, todas as perdidas vão para fora e semTSV é true.
 // Perdidas que sobram sem ocorrência no tsv também vão para fora.
 func separarPerdasOCRCheio(ocrCheio string, cx *ocr.CaixasPagina, nativo, saida string, plano planoMascara, geo *geometriaNativa, larg, alt int) perdasOCRCheio {
@@ -432,14 +444,17 @@ func separarPerdasOCRCheio(ocrCheio string, cx *ocr.CaixasPagina, nativo, saida 
 			dig = 1
 		}
 		switch {
+		case desc && sob:
+			p.descSob, p.descSobDig = p.descSob+1, p.descSobDig+dig
 		case desc:
-			p.desc, p.descDig = p.desc+1, p.descDig+dig
+			p.descFora, p.descForaDig = p.descFora+1, p.descForaDig+dig
 		case sob:
 			p.sob, p.sobDig = p.sob+1, p.sobDig+dig
 		default:
 			p.fora, p.foraDig = p.fora+1, p.foraDig+dig
 		}
 	}
+	p.semDescontoRotacao = geo != nil && geo.rotacao != 0
 	if cx == nil || cx.Largura != larg || cx.Altura != alt {
 		p.semTSV = true
 	} else {
@@ -473,16 +488,37 @@ func separarPerdasOCRCheio(ocrCheio string, cx *ocr.CaixasPagina, nativo, saida 
 				}
 			}
 		}
-		for _, o := range append(sob, fora...) {
-			if resto[o.f] == 0 {
-				continue
+		// Quais ocorrências são as perdidas (sob a máscara primeiro).
+		todas := append(sob, fora...)
+		perdida := make([]bool, len(todas))
+		for i, o := range todas {
+			if resto[o.f] > 0 {
+				resto[o.f]--
+				perdida[i] = true
 			}
-			resto[o.f]--
-			desc := false
-			if o.dono >= 0 && o.dono < len(geo.linhas) {
-				desc = temParNaFaixa(o.f, pedacosRBc(geo.linhas[o.dono].texto))
+		}
+		// Os pedaços nativos de cada faixa, gastos primeiro pelas não perdidas.
+		pecas := map[int]*pecasFaixa{}
+		gastar := func(o ocorrencia) bool {
+			if o.dono < 0 || o.dono >= len(geo.linhas) {
+				return false
 			}
-			soma(o.sob, o.f, desc)
+			pf, ok := pecas[o.dono]
+			if !ok {
+				pf = novaPecasFaixa(pedacosRBc(geo.linhas[o.dono].texto))
+				pecas[o.dono] = pf
+			}
+			return pf.gastar(o.f)
+		}
+		for i, o := range todas {
+			if !perdida[i] {
+				gastar(o)
+			}
+		}
+		for i, o := range todas {
+			if perdida[i] {
+				soma(o.sob, o.f, gastar(o))
+			}
 		}
 	}
 	for f, n := range resto {
@@ -493,12 +529,26 @@ func separarPerdasOCRCheio(ocrCheio string, cx *ocr.CaixasPagina, nativo, saida 
 	return p
 }
 
-// temParNaFaixa: a ficha f (normalizada) casa com algum pedaço nativo pelos
-// tipos de par da RBc.
-func temParNaFaixa(f string, pecas []string) bool {
+// pecasFaixa: os pedaços nativos de uma faixa, cada um gasto uma vez.
+type pecasFaixa struct {
+	pecas []string
+	usado []bool
+}
+
+func novaPecasFaixa(pecas []string) *pecasFaixa {
+	return &pecasFaixa{pecas: pecas, usado: make([]bool, len(pecas))}
+}
+
+// gastar procura, pelos tipos de par da RBc em ordem (igual, dobra, dígito),
+// o primeiro pedaço livre que casa com a ficha f (normalizada) e o gasta.
+func (pf *pecasFaixa) gastar(f string) bool {
 	for _, tipo := range []tipoPar{parIgual, parDobra, parDigito} {
-		for _, n := range pecas {
+		for j, n := range pf.pecas {
+			if pf.usado[j] {
+				continue
+			}
 			if ok, _ := casaPedaco(f, n, tipo); ok {
+				pf.usado[j] = true
 				return true
 			}
 		}
@@ -974,6 +1024,9 @@ func somarMascaraPagina(r *relatorioMedicao, p paginaParaMascara, em entradaMasc
 		if perdas.semTSV {
 			r.somar("mascara.ocr_cheio_paginas_sem_tsv", 1)
 		}
+		if perdas.semDescontoRotacao {
+			r.somar("mascara.ocr_cheio_paginas_sem_desconto_rotacao", 1)
+		}
 	}
 	pedNat, pedOCR := pedacosMedidor(nativo), pedacosMedidor(ocrCheio)
 	fichNat := fichasDoTexto(emNFC(nativo))
@@ -989,12 +1042,17 @@ func somarMascaraPagina(r *relatorioMedicao, p paginaParaMascara, em entradaMasc
 		r.somar("mascara.ocr_cheio_paginas_afetadas", 1)
 	}
 	if em.SemMascara != "" {
-		somarPerda(r, "perdidas_sem_mascara", perd, dig)
+		chave := "perdidas_sem_mascara"
+		if em.SemMascara == razaoErroBloco {
+			chave = "perdidas_erro_bloco"
+		}
+		somarPerda(r, chave, perd, dig)
 		return
 	}
 	somarPerda(r, "perdidas_sob_mascara", perdas.sob, perdas.sobDig)
 	somarPerda(r, "perdidas_fora_mascara", perdas.fora, perdas.foraDig)
-	somarPerda(r, "descontadas_par", perdas.desc, perdas.descDig)
+	somarPerda(r, "descontadas_par_sob_mascara", perdas.descSob, perdas.descSobDig)
+	somarPerda(r, "descontadas_par_fora_mascara", perdas.descFora, perdas.descForaDig)
 }
 
 // contarEscuros: pixels abaixo de 128 na imagem (para os testes).
