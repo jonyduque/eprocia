@@ -27,6 +27,10 @@ import (
 // ZIP inteiro e junção): o relatório sai sem as chaves de tempo e com
 // info.so_contagem 1.
 //
+// Com EPROCIA_RBC_MASCARA=1, mede também a etapa 2 (chaves mascara.*, ver
+// rbc_medir_mascara_test.go), com o OCR mascarado num cache próprio
+// (<saída>/cache-mascara); EPROCIA_RBC_MASCARA_FOLGA_PX troca a folga.
+//
 // A saída (EPROCIA_RBC_SAIDA, ou uma pasta em os.TempDir()) recebe a pasta de
 // trabalho, o cache do OCR (com texto real: apague no fim) e o relatório, que
 // só tem contagens, tempos e nomes de regra.
@@ -66,6 +70,10 @@ func TestMedirRBc(t *testing.T) {
 	r := novoRelatorioMedicao()
 	// EPROCIA_RBC_SO_CONTAGEM=1: só as contagens, sem medição de tempo.
 	tempos := temposMedidor{soContagem: lerSoContagem()}
+	// EPROCIA_RBC_MASCARA=1: a etapa 2 (chaves mascara.*), com cache próprio.
+	if tempos.mascara = lerConfigMascara(); tempos.mascara != nil {
+		iniciarChavesMascara(&r, tempos.mascara)
+	}
 	nZip := 0
 	for _, e := range entradas {
 		if e.IsDir() || !strings.EqualFold(filepath.Ext(e.Name()), ".zip") {

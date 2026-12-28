@@ -372,6 +372,8 @@ type temposMedidor struct {
 	ocrStdout, ocrCaixas   []float64 // ms por página, mediana das 3 repetições do bloco
 	juncaoR100m, juncaoRBc []float64 // ns por junção, mediana das 20 medidas
 	soContagem             bool
+	// mascara: a etapa 2 (EPROCIA_RBC_MASCARA=1); nil a desliga.
+	mascara *configMascara
 }
 
 // lerSoContagem: EPROCIA_RBC_SO_CONTAGEM=1 liga o modo só contagem do
@@ -531,6 +533,7 @@ func medirPDF(t *testing.T, ctx context.Context, r *relatorioMedicao, saida stri
 	hash := hex.EncodeToString(soma[:])
 	cache := lerCacheOCR(saida, hash)
 	mudou := false
+	var paraMascara []paginaParaMascara
 	for bloco := range slices.Chunk(paginas, maxPaginasBlocoOCR) {
 		nums := make([]int, len(bloco))
 		for i, p := range bloco {
@@ -598,12 +601,18 @@ func medirPDF(t *testing.T, ctx context.Context, r *relatorioMedicao, saida stri
 			mz.cache[soma][p.pg] = entradas[i]
 			k := chaveDaTarefa(p.tarefa)
 			mz.esperado[k] = append(mz.esperado[k], conteudo)
+			if tempos.mascara != nil {
+				paraMascara = append(paraMascara, paginaParaMascara{p: p, e: entradas[i]})
+			}
 		}
 	}
 	if mudou {
 		if err := gravarCacheOCR(saida, hash, cache); err != nil {
 			t.Fatal("não deu para gravar o cache do OCR")
 		}
+	}
+	if tempos.mascara != nil && len(paraMascara) > 0 {
+		medirMascaraPDF(t, ctx, r, saida, hash, caminho, paraMascara, tempos.mascara)
 	}
 }
 
