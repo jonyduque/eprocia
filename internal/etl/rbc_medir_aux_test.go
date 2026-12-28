@@ -363,9 +363,79 @@ type paginaMedida struct {
 }
 
 // temposMedidor junta os tempos por página que viram medianas no relatório.
+// soContagem (EPROCIA_RBC_SO_CONTAGEM=1): nenhuma medição de tempo roda, e as
+// listas ficam vazias.
 type temposMedidor struct {
 	ocrStdout, ocrCaixas   []float64 // ms por página, mediana das 3 repetições do bloco
 	juncaoR100m, juncaoRBc []float64 // ns por junção, mediana das 20 medidas
+	soContagem             bool
+}
+
+// lerSoContagem: EPROCIA_RBC_SO_CONTAGEM=1 liga o modo só contagem do
+// medidor; qualquer outro valor o deixa desligado.
+func lerSoContagem() bool { return os.Getenv("EPROCIA_RBC_SO_CONTAGEM") == "1" }
+
+// chavesMedidorTempo são as chaves de tempo do relatório. No modo só contagem
+// nenhuma delas sai: um 0 se confundiria com um tempo medido, e o relatório só
+// tem números, então a ausência (com info.so_contagem 1) é o marcador.
+// ocr.blocos_tempo_erro conta falhas das execuções cronometradas, que não
+// existem nesse modo.
+var chavesMedidorTempo = []string{
+	"ocr.stdout_ms_total", "ocr.caixas_ms_total", "ocr.blocos_tempo_erro",
+	"zip.com_rbc_ms_total", "zip.sem_rbc_ms_total",
+	"ocr.stdout_ms_mediana_por_pagina", "ocr.caixas_ms_mediana_por_pagina",
+	"r100m.juncao_ns_mediana_por_pagina", "rbc.juncao_ns_mediana_por_pagina",
+}
+
+// fecharRelatorio soma as medianas dos tempos por página e, no modo só
+// contagem, tira as chaves de tempo e grava info.so_contagem 1.
+func fecharRelatorio(r *relatorioMedicao, tempos temposMedidor, soContagem bool) {
+	somarMediana(r, "ocr.stdout_ms_mediana_por_pagina", tempos.ocrStdout)
+	somarMediana(r, "ocr.caixas_ms_mediana_por_pagina", tempos.ocrCaixas)
+	somarMediana(r, "r100m.juncao_ns_mediana_por_pagina", tempos.juncaoR100m)
+	somarMediana(r, "rbc.juncao_ns_mediana_por_pagina", tempos.juncaoRBc)
+	if !soContagem {
+		return
+	}
+	for _, k := range chavesMedidorTempo {
+		delete(r.valores, k)
+	}
+	r.somar("info.so_contagem", 1)
+}
+
+// conferirETempoZip roda a conferência com o pipeline (uma vez, nos dois
+// modos) e, fora do modo só contagem, o tempo do ZIP inteiro com a RBc e sem
+// ela: 3 repetições alternando a ordem, mediana de cada.
+func conferirETempoZip(r *relatorioMedicao, soContagem bool, conferir func() (int, error), tempo func(comRBc bool) (float64, error)) error {
+	div, err := conferir()
+	if err != nil {
+		return errors.New("ProcessarEntrada falhou na conferência")
+	}
+	r.somar("aceite.divergencias_pipeline", float64(div))
+	if soContagem {
+		return nil
+	}
+	var com, sem []float64
+	for rep := range 3 {
+		ordem := []bool{false, true} // true: com a RBc
+		if rep%2 == 1 {
+			slices.Reverse(ordem)
+		}
+		for _, comRBc := range ordem {
+			ms, err := tempo(comRBc)
+			if err != nil {
+				return errors.New("ProcessarEntrada falhou")
+			}
+			if comRBc {
+				com = append(com, ms)
+			} else {
+				sem = append(sem, ms)
+			}
+		}
+	}
+	r.somar("zip.com_rbc_ms_total", mediana(com))
+	r.somar("zip.sem_rbc_ms_total", mediana(sem))
+	return nil
 }
 
 // medicaoZip é o que a conferência com o pipeline precisa de um ZIP medido: o
@@ -464,7 +534,19 @@ func medirPDF(t *testing.T, ctx context.Context, r *relatorioMedicao, saida stri
 		// primeira execução boa de cada caminho; o tempo só conta com as 6
 		// execuções boas. Uma falha só de tempo não tira as páginas da medição
 		// nem da conferência com o pipeline.
-		tStdout, tCaixas, gotStdout, gotCaixas, tempoOK := cronometrarBloco(ctx, caminho, nums)
+		// No modo só contagem não há tempo: o conteúdo vem do cache ou de uma
+		// execução boa de cada caminho (obterBloco).
+		var tStdout, tCaixas []float64
+		var gotStdout []string
+		var gotCaixas []ocr.PaginaOCR
+		tempoOK := false
+		if tempos.soContagem {
+			if !cheio {
+				gotStdout, gotCaixas = obterBloco(ctx, caminho, nums)
+			}
+		} else {
+			tStdout, tCaixas, gotStdout, gotCaixas, tempoOK = cronometrarBloco(ctx, caminho, nums)
+		}
 		if !cheio && gotStdout != nil && gotCaixas != nil {
 			entradas = make([]entradaCacheOCR, len(nums))
 			for i, pg := range nums {
@@ -486,7 +568,7 @@ func medirPDF(t *testing.T, ctx context.Context, r *relatorioMedicao, saida stri
 				tempos.ocrStdout = append(tempos.ocrStdout, mS/float64(len(nums)))
 				tempos.ocrCaixas = append(tempos.ocrCaixas, mC/float64(len(nums)))
 			}
-		} else {
+		} else if !tempos.soContagem {
 			r.somar("ocr.blocos_tempo_erro", 1)
 		}
 		igual := true
@@ -560,6 +642,27 @@ func cronometrarBloco(ctx context.Context, caminho string, nums []int) (tStdout,
 	return tStdout, tCaixas, gotStdout, gotCaixas, tempoOK
 }
 
+// obterBloco é o OCR do bloco no modo só contagem, sem cronômetro: cada
+// caminho roda até dar certo, no máximo 3 vezes (as mesmas chances que o
+// cronometrarBloco dá ao conteúdo). nil no caminho que nunca deu certo.
+func obterBloco(ctx context.Context, caminho string, nums []int) (gotStdout []string, gotCaixas []ocr.PaginaOCR) {
+	for range 3 {
+		got, err := ocrMedidor(ctx, caminho, nums, "normal", nil)
+		if err == nil && len(got) == len(nums) {
+			gotStdout = got
+			break
+		}
+	}
+	for range 3 {
+		got, err := ocrCaixasMedidor(ctx, caminho, nums, "normal", nil)
+		if err == nil && len(got) == len(nums) {
+			gotCaixas = got
+			break
+		}
+	}
+	return gotStdout, gotCaixas
+}
+
 // palavrasDiferentes soma, por palavra de strings.Fields, |contagem em a −
 // contagem em b|.
 func palavrasDiferentes(a, b string) int {
@@ -620,8 +723,10 @@ func medirPaginaJuncao(t *testing.T, r *relatorioMedicao, tarefa ocrTask, e entr
 			}
 		}
 		r.somar("r100m.linhas_inseridas", float64(inseridas))
-		ns := nsPorExecucao(20, func() { _ = juntarOCRComNativo(texto, nativo, tarefa.linhasAcima) })
-		tempos.juncaoR100m = append(tempos.juncaoR100m, mediana(ns))
+		if !tempos.soContagem {
+			ns := nsJuncao(20, func() { _ = juntarOCRComNativo(texto, nativo, tarefa.linhasAcima) })
+			tempos.juncaoR100m = append(tempos.juncaoR100m, mediana(ns))
+		}
 	}
 
 	// RBc.
@@ -653,8 +758,10 @@ func medirPaginaJuncao(t *testing.T, r *relatorioMedicao, tarefa ocrTask, e entr
 		t.Errorf("página da junção %d: juntarPosicionalDetalhado difere de conteudoAposOCRComCaixas", n)
 	}
 	somarDetalheRBc(t, r, n, txt, nat, res)
-	ns := nsPorExecucao(20, func() { _ = juntarPosicional(txt, nativo, tarefa.linhasAcima, tarefa.geo, caixas) })
-	tempos.juncaoRBc = append(tempos.juncaoRBc, mediana(ns))
+	if !tempos.soContagem {
+		ns := nsJuncao(20, func() { _ = juntarPosicional(txt, nativo, tarefa.linhasAcima, tarefa.geo, caixas) })
+		tempos.juncaoRBc = append(tempos.juncaoRBc, mediana(ns))
+	}
 	return saidaRBc
 }
 
@@ -1247,6 +1354,10 @@ var chavesMedidorR100m = []string{
 // junção sozinha cabe dentro de um passo e mede 0. Cada medida roda f n vezes,
 // com n dobrado até a primeira rodada levar ao menos minTempoMedida, e divide
 // o tempo por n.
+// nsJuncao é o cronômetro das junções em medirPaginaJuncao; os testes o trocam
+// para contar as chamadas.
+var nsJuncao = nsPorExecucao
+
 func nsPorExecucao(reps int, f func()) []float64 {
 	const minTempoMedida = 20 * time.Millisecond
 	n := 1

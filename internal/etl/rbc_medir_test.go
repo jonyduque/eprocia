@@ -10,7 +10,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -23,6 +22,10 @@ import (
 // Só roda com a tag medir e a variável; o gate nunca o roda:
 //
 //	go test -tags medir ./internal/etl -run TestMedirRBc -v -timeout 0
+//
+// Com EPROCIA_RBC_SO_CONTAGEM=1, pula as medições de tempo (OCR cronometrado,
+// ZIP inteiro e junção): o relatório sai sem as chaves de tempo e com
+// info.so_contagem 1.
 //
 // A saída (EPROCIA_RBC_SAIDA, ou uma pasta em os.TempDir()) recebe a pasta de
 // trabalho, o cache do OCR (com texto real: apague no fim) e o relatório, que
@@ -61,7 +64,8 @@ func TestMedirRBc(t *testing.T) {
 	ctx := context.Background()
 	descarte := slog.New(slog.DiscardHandler)
 	r := novoRelatorioMedicao()
-	var tempos temposMedidor
+	// EPROCIA_RBC_SO_CONTAGEM=1: só as contagens, sem medição de tempo.
+	tempos := temposMedidor{soContagem: lerSoContagem()}
 	nZip := 0
 	for _, e := range entradas {
 		if e.IsDir() || !strings.EqualFold(filepath.Ext(e.Name()), ".zip") {
@@ -75,45 +79,20 @@ func TestMedirRBc(t *testing.T) {
 		}
 		mz := medirZip(t, ctx, &r, descarte, saida, trabalho, copia, nZip, &tempos)
 
-		// Conferência com o pipeline (R7), fora das execuções cronometradas.
-		div, err := conferirPipeline(ctx, copia, mz)
-		if err != nil {
-			t.Fatalf("zip %d: ProcessarEntrada falhou na conferência", nZip)
+		// Conferência com o pipeline (R7), fora das execuções cronometradas, e
+		// o tempo do ZIP inteiro (pulado no modo só contagem).
+		if err := conferirETempoZip(&r, tempos.soContagem,
+			func() (int, error) { return conferirPipeline(ctx, copia, mz) },
+			func(comRBc bool) (float64, error) { return tempoZip(ctx, copia, comRBc) }); err != nil {
+			t.Fatalf("zip %d: %v", nZip, err)
 		}
-		r.somar("aceite.divergencias_pipeline", float64(div))
-
-		// Tempo do ZIP inteiro, com a RBc e sem ela: 3 repetições alternando
-		// a ordem, mediana de cada.
-		var com, sem []float64
-		for rep := range 3 {
-			ordem := []bool{false, true} // true: com a RBc
-			if rep%2 == 1 {
-				slices.Reverse(ordem)
-			}
-			for _, comRBc := range ordem {
-				ms, err := tempoZip(ctx, copia, comRBc)
-				if err != nil {
-					t.Fatalf("zip %d: ProcessarEntrada falhou", nZip)
-				}
-				if comRBc {
-					com = append(com, ms)
-				} else {
-					sem = append(sem, ms)
-				}
-			}
-		}
-		r.somar("zip.com_rbc_ms_total", mediana(com))
-		r.somar("zip.sem_rbc_ms_total", mediana(sem))
 	}
 	// Um bloco sem OCR nenhum tira as páginas dele das contagens da d2 e da
 	// conferência: a medição não vale até isso ser explicado.
 	if n := r.valores["ocr.blocos_erro"]; n > 0 {
 		t.Errorf("%v bloco(s) sem OCR em nenhum dos caminhos: as páginas deles ficaram fora da medição", n)
 	}
-	somarMediana(&r, "ocr.stdout_ms_mediana_por_pagina", tempos.ocrStdout)
-	somarMediana(&r, "ocr.caixas_ms_mediana_por_pagina", tempos.ocrCaixas)
-	somarMediana(&r, "r100m.juncao_ns_mediana_por_pagina", tempos.juncaoR100m)
-	somarMediana(&r, "rbc.juncao_ns_mediana_por_pagina", tempos.juncaoRBc)
+	fecharRelatorio(&r, tempos, tempos.soContagem)
 
 	var b bytes.Buffer
 	if err := r.escrever(&b); err != nil {
