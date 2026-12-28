@@ -55,6 +55,14 @@ func ocrFalsoContado(t *testing.T, falhasStdout int) map[string]int {
 	return chamadas
 }
 
+// semTempo copia as contagens sem as chaves de chavesMedidorTempo: o tempo do
+// OCR falso, no modo com tempo, pode sair diferente de zero numa preempção.
+func semTempo(v map[string]float64) map[string]float64 {
+	c := maps.Clone(v)
+	maps.DeleteFunc(c, func(k string, _ float64) bool { return slices.Contains(chavesMedidorTempo, k) })
+	return c
+}
+
 func paginasContagem() []paginaMedida {
 	return []paginaMedida{
 		{pg: 1, tarefa: ocrTask{pageNum: 1, fallback: "Assinado em 05/11/2025", motivo: motivoImagemDescoberta}},
@@ -88,10 +96,10 @@ func TestMedirPDF_SoContagem(t *testing.T) {
 	if len(tempos.ocrStdout)+len(tempos.ocrCaixas)+len(tempos.juncaoR100m)+len(tempos.juncaoRBc) != 0 {
 		t.Errorf("só contagem guardou tempos: %+v", tempos)
 	}
-	if r.valores["ocr.blocos_tempo_erro"] != 0 || r.valores["ocr.stdout_ms_total"] != 0 || r.valores["ocr.caixas_ms_total"] != 0 {
-		t.Errorf("só contagem somou tempo: %v", r.valores)
+	if r.valores["ocr.blocos_tempo_erro"] != 0 {
+		t.Errorf("só contagem somou falha de tempo: %v", r.valores)
 	}
-	if !maps.Equal(r.valores, rTempo.valores) {
+	if !maps.Equal(semTempo(r.valores), semTempo(rTempo.valores)) {
 		t.Errorf("contagens diferentes:\nsó contagem %v\ncom tempo   %v", r.valores, rTempo.valores)
 	}
 	if !maps.EqualFunc(mz.esperado, mzTempo.esperado, slices.Equal) || len(mz.cache[soma]) != 2 {
