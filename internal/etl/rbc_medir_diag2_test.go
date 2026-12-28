@@ -28,7 +28,7 @@ const (
 	diag2Invisivel  = "invisivel"   // algum trecho em modo de renderização 3 ou 7
 	diag2Girada     = "girada"      // algum trecho girado, espelhado ou inclinado
 	diag2SemTamanho = "sem_tamanho" // caixa não finita ou tamanho ≤ 0
-	diag2Outro      = "outro"       // nenhuma das anteriores, ou sem a informação dos trechos
+	diag2Outro      = "outro"       // nenhuma das anteriores; sem a informação dos trechos, a linha com caixa válida e tamanho > 0 (sem ela, ou sem geo, cai em sem_tamanho)
 )
 
 var diag2ClassesInelegivel = []string{diag2Invisivel, diag2Girada, diag2SemTamanho, diag2Outro}
