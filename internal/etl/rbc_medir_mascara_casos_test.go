@@ -465,6 +465,11 @@ func TestMascara_PontaAPontaOCRReal(t *testing.T) {
 		t.Errorf("linhas: %v nativas; pintadas %v, invisíveis %v, outras %v; quero nativas-1, 1, 0", v["linhas_nativas"],
 			v["mascara.linhas_nativas_pintadas"], v["mascara.linhas_nao_pintadas_invisiveis"], v["mascara.linhas_nao_pintadas_outras"])
 	}
+	// As perdas separadas somam o teto, e a página pintada tem o tsv do OCR cheio.
+	if soma := v["mascara.ocr_cheio_perdidas_sob_mascara"] + v["mascara.ocr_cheio_perdidas_fora_mascara"] +
+		v["mascara.ocr_cheio_descontadas_par"] + v["mascara.ocr_cheio_perdidas_sem_mascara"]; soma != v["mascara.ocr_cheio_perdidas"] || v["mascara.ocr_cheio_paginas_sem_tsv"] != 0 {
+		t.Errorf("perdas separadas somam %v, teto %v, sem tsv %v", soma, v["mascara.ocr_cheio_perdidas"], v["mascara.ocr_cheio_paginas_sem_tsv"])
+	}
 	if v["mascara.fichas_nativas_perdidas"] != 0 || v["mascara.paginas_ocr_sem_posicao"] != 0 || v["mascara.bytes"] == 0 {
 		t.Errorf("saída: %v", v)
 	}
@@ -505,23 +510,159 @@ func TestMascara_PontaAPontaOCRReal(t *testing.T) {
 	}
 }
 
-// Um bloco que falha no tesseract conta em blocos_erro e paginas_erro, e as
-// páginas dele ficam fora das chaves de saída.
-func TestMedirMascaraPDF_BlocoComErro(t *testing.T) {
+// paginaCaso02Mascara: a página do caso 02 (data lida errada) como página da
+// junção medida, com o OCR cheio dela.
+func paginaCaso02Mascara() paginaParaMascara {
+	pag := paginaJuncao()
+	e := entradaCacheOCR{Versao: versaoCacheRBc, TextoStdout: pag.Texto, TextoTxt: pag.Texto, TSV: pag.Caixas}
+	return paginaParaMascara{p: paginaMedida{pg: 1, tarefa: tarefaJuncao(1)}, e: e}
+}
+
+// ferramentasQueFalham: o pdftoppm não existe, então todo bloco falha.
+func ferramentasQueFalham(t *testing.T) {
 	antigo := prepararFerramentasMascaraMedidor
 	t.Cleanup(func() { prepararFerramentasMascaraMedidor = antigo })
 	prepararFerramentasMascaraMedidor = func(string) (ferramentasMascara, error) {
 		return ferramentasMascara{pdftoppm: filepath.Join(t.TempDir(), "nao-existe.exe")}, nil
 	}
-	nativo, geo := geoMascaraT(linhaNativaPos{texto: "visivel", x0: 50, x1: 200, y: 700, tam: 10, elegivel: true})
-	pags := []paginaParaMascara{{p: paginaMedida{pg: 1, tarefa: ocrTask{pageNum: 1, fallback: nativo, geo: geo, motivo: motivoImagemDescoberta}}}}
+}
+
+// Um bloco que falha conta em blocos_erro e paginas_erro, e a página dele
+// entra nas chaves de saída com a saída da RBc (não em sem_mascara).
+func TestMedirMascaraPDF_BlocoComErro(t *testing.T) {
+	ferramentasQueFalham(t)
 	r := novoRelatorioMedicao()
 	c := &configMascara{folgaPx: 2}
 	iniciarChavesMascara(&r, c)
-	medirMascaraPDF(t, context.Background(), &r, t.TempDir(), "h", filepath.Join(t.TempDir(), "x.pdf"), pags, c)
-	if r.valores["mascara.blocos_erro"] != 1 || r.valores["mascara.paginas_erro"] != 1 || r.valores["mascara.paginas"] != 0 {
-		t.Errorf("blocos_erro %v, paginas_erro %v, paginas %v; quero 1, 1, 0",
-			r.valores["mascara.blocos_erro"], r.valores["mascara.paginas_erro"], r.valores["mascara.paginas"])
+	medirMascaraPDF(t, context.Background(), &r, t.TempDir(), "h", filepath.Join(t.TempDir(), "x.pdf"), []paginaParaMascara{paginaCaso02Mascara()}, c)
+	v := r.valores
+	if v["mascara.blocos_erro"] != 1 || v["mascara.paginas_erro"] != 1 || v["mascara.paginas"] != 1 || v["mascara.paginas_sem_mascara"] != 0 {
+		t.Errorf("blocos_erro %v, paginas_erro %v, paginas %v, sem_mascara %v; quero 1, 1, 1, 0",
+			v["mascara.blocos_erro"], v["mascara.paginas_erro"], v["mascara.paginas"], v["mascara.paginas_sem_mascara"])
+	}
+	if v["mascara.bytes"] != float64(len(saidaRBcCaso02)) {
+		t.Errorf("mascara.bytes = %v, quero o da RBc (%d)", v["mascara.bytes"], len(saidaRBcCaso02))
+	}
+	// O 06 do OCR cheio não está na saída da RBc (05) nem no nativo.
+	if v["mascara.ocr_cheio_perdidas_sem_mascara"] != 1 || v["mascara.ocr_cheio_perdidas_sem_mascara_digito"] != 1 ||
+		v["mascara.ocr_cheio_perdidas_sem_mascara_paginas"] != 1 || v["mascara.ocr_cheio_perdidas_sob_mascara"] != 0 {
+		t.Errorf("perdas: %v", v)
+	}
+}
+
+// Uma entrada do cache próprio feita com outras caixas, sem hash ou de outra
+// versão é refeita; com o hash do plano de hoje, não.
+func TestMedirMascaraPDF_CacheComOutrasCaixasRefeito(t *testing.T) {
+	p := paginaCaso02Mascara()
+	const larg, alt = 1240, 1754
+	certo := hashPlano(planejarMascara(p.p.tarefa, nil, larg, alt, 2), larg, alt, 2)
+	outro := hashPlano(planoMascara{rets: []retPx{{0, 0, 10, 10}}}, larg, alt, 2)
+	// O hash muda com cada parte, mesmo com as mesmas caixas.
+	base := planoMascara{rets: []retPx{{1, 2, 3, 4}}}
+	h := hashPlano(base, larg, alt, 2)
+	for nome, x := range map[string]string{
+		"folga":   hashPlano(base, larg, alt, 3),
+		"largura": hashPlano(base, larg+1, alt, 2),
+		"altura":  hashPlano(base, larg, alt+1, 2),
+		"razão":   hashPlano(planoMascara{semMascara: "rotacao", rets: base.rets}, larg, alt, 2),
+		"caixas":  hashPlano(planoMascara{rets: []retPx{{1, 2, 3, 5}}}, larg, alt, 2),
+	} {
+		if x == h {
+			t.Errorf("hashPlano não muda com %s", nome)
+		}
+	}
+	casos := []struct {
+		nome    string
+		e       entradaMascara
+		refazer bool
+	}{
+		{"outras caixas", entradaMascara{Versao: versaoCacheMascara, Larg: larg, Alt: alt, Plano: outro}, true},
+		{"outra folga", entradaMascara{Versao: versaoCacheMascara, Larg: larg, Alt: alt, Plano: hashPlano(planejarMascara(p.p.tarefa, nil, larg, alt, 3), larg, alt, 3)}, true},
+		{"sem hash", entradaMascara{Versao: versaoCacheMascara, Larg: larg, Alt: alt}, true},
+		{"outra versão", entradaMascara{Versao: 1, Larg: larg, Alt: alt, Plano: certo}, true},
+		{"mesmo plano", entradaMascara{Versao: versaoCacheMascara, Larg: larg, Alt: alt, Plano: certo}, false},
+	}
+	for _, c := range casos {
+		saida := t.TempDir()
+		if err := gravarCacheMascara(saida, "h", 2, map[int]entradaMascara{1: c.e}); err != nil {
+			t.Fatal(err)
+		}
+		preparou := false
+		antigo := prepararFerramentasMascaraMedidor
+		prepararFerramentasMascaraMedidor = func(string) (ferramentasMascara, error) {
+			preparou = true
+			return ferramentasMascara{pdftoppm: filepath.Join(t.TempDir(), "nao-existe.exe")}, nil
+		}
+		r := novoRelatorioMedicao()
+		cfg := &configMascara{folgaPx: 2}
+		iniciarChavesMascara(&r, cfg)
+		medirMascaraPDF(t, context.Background(), &r, saida, "h", filepath.Join(t.TempDir(), "x.pdf"), []paginaParaMascara{p}, cfg)
+		prepararFerramentasMascaraMedidor = antigo
+		if preparou != c.refazer || (r.valores["mascara.paginas_erro"] == 1) != c.refazer {
+			t.Errorf("%s: refez %v (paginas_erro %v), quero %v", c.nome, preparou, r.valores["mascara.paginas_erro"], c.refazer)
+		}
+	}
+}
+
+// As perdas do OCR cheio, separadas: sob a máscara, fora dela, e descontadas
+// por par com o nativo da faixa (2O25 contra 2025).
+func TestSepararPerdasOCRCheio(t *testing.T) {
+	// Página de 72 × 144 pt em 150 × 300 px; a faixa da linha nativa (y 100,
+	// tamanho 10) vai de 74 a 97 px na vertical.
+	b := caixa{0, 0, 72, 144}
+	geo := &geometriaNativa{caixaMedia: b, userUnit: 1, linhas: []linhaNativaPos{{texto: "Data 2025", x0: 10, x1: 60, y: 100, tam: 10, elegivel: true}}}
+	plano := planoMascara{b: b, rets: []retPx{{0, 200, 150, 250}}}
+	cx := &ocr.CaixasPagina{Largura: 150, Altura: 300, Palavras: []ocr.PalavraOCR{
+		{Bloco: 1, Paragrafo: 1, Linha: 1, Esq: 30, Topo: 78, Larg: 40, Alt: 16, Texto: "2O25"},      // na faixa: par por dígito
+		{Bloco: 1, Paragrafo: 1, Linha: 2, Esq: 10, Topo: 150, Larg: 50, Alt: 20, Texto: "fantasma"}, // fora
+		{Bloco: 1, Paragrafo: 1, Linha: 3, Esq: 10, Topo: 210, Larg: 50, Alt: 20, Texto: "carimbo"},  // sob a máscara
+		{Bloco: 1, Paragrafo: 1, Linha: 4, Esq: 10, Topo: 215, Larg: 50, Alt: 20, Texto: "4471"},     // sob a máscara, com dígito
+		{Bloco: 1, Paragrafo: 1, Linha: 5, Esq: 10, Topo: 160, Larg: 50, Alt: 20, Texto: "processo"}, // fora, mas está na saída
+	}}
+	ocrCheio := "2O25\nfantasma\ncarimbo\n4471\nprocesso"
+	got := separarPerdasOCRCheio(ocrCheio, cx, "Data 2025", "Data 2025\nprocesso", plano, geo, 150, 300)
+	quero := perdasOCRCheio{sob: 2, sobDig: 1, fora: 1, foraDig: 0, desc: 1, descDig: 1}
+	if got != quero {
+		t.Errorf("perdas = %+v, quero %+v", got, quero)
+	}
+	// O total bate com o teto.
+	if total, _ := ocrCheioPerdidas(ocrCheio, "Data 2025", "Data 2025\nprocesso"); total != got.sob+got.fora+got.desc {
+		t.Errorf("teto %d, soma %d", total, got.sob+got.fora+got.desc)
+	}
+	// Girada: sem dono, nada descontado.
+	g90 := *geo
+	g90.rotacao = 90
+	if got := separarPerdasOCRCheio(ocrCheio, cx, "Data 2025", "Data 2025\nprocesso", plano, &g90, 150, 300); got.desc != 0 || got.fora != 2 {
+		t.Errorf("girada: %+v", got)
+	}
+	// Sem tsv ou com tsv de outro tamanho: tudo fora.
+	for _, c := range []*ocr.CaixasPagina{nil, {Largura: 100, Altura: 300, Palavras: cx.Palavras}} {
+		if got := separarPerdasOCRCheio(ocrCheio, c, "Data 2025", "Data 2025\nprocesso", plano, geo, 150, 300); !got.semTSV || got.fora != 4 || got.sob != 0 || got.desc != 0 {
+			t.Errorf("sem tsv: %+v", got)
+		}
+	}
+	// A ficha perdida vai primeiro à ocorrência sob a máscara.
+	cx2 := &ocr.CaixasPagina{Largura: 150, Altura: 300, Palavras: []ocr.PalavraOCR{
+		{Bloco: 1, Paragrafo: 1, Linha: 1, Esq: 10, Topo: 150, Larg: 50, Alt: 20, Texto: "selo"},
+		{Bloco: 1, Paragrafo: 1, Linha: 2, Esq: 10, Topo: 210, Larg: 50, Alt: 20, Texto: "selo"},
+	}}
+	if got := separarPerdasOCRCheio("selo\nselo", cx2, "", "selo", plano, geo, 150, 300); got.sob != 1 || got.fora != 0 {
+		t.Errorf("ordem sob primeiro: %+v", got)
+	}
+}
+
+// Com o OCR normal em falha, os dois tempos da página ficam fora e a falha
+// conta numa chave info.
+func TestSomarMascaraPagina_OCRNormalFalhou(t *testing.T) {
+	p := paginaCaso02Mascara()
+	const larg, alt = 1240, 1754
+	r := novoRelatorioMedicao()
+	iniciarChavesMascara(&r, &configMascara{folgaPx: 2})
+	somarMascaraPagina(&r, p, entradaMascara{Versao: versaoCacheMascara, Larg: larg, Alt: alt, MsMascara: 7, MsNormal: 0, NormalFalhou: true}, 2)
+	somarMascaraPagina(&r, p, entradaMascara{Versao: versaoCacheMascara, Larg: larg, Alt: alt, MsMascara: 3, MsNormal: 4}, 2)
+	if r.valores["info.mascara.ocr_normal_falhou"] != 1 || r.valores["info.mascara.ocr_ms_total"] != 3 || r.valores["info.mascara.ocr_normal_ms_total"] != 4 {
+		t.Errorf("falhou %v, ms %v, normal %v; quero 1, 3, 4", r.valores["info.mascara.ocr_normal_falhou"],
+			r.valores["info.mascara.ocr_ms_total"], r.valores["info.mascara.ocr_normal_ms_total"])
 	}
 }
 

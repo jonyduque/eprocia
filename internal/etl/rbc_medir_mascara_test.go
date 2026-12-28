@@ -2,6 +2,8 @@ package etl
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -69,33 +71,52 @@ var razoesSemMascara = []string{"sem_geo", "user_unit", "rotacao", "caixa_nao_re
 // chavesMedidorMascara: as chaves da etapa 2, gravadas com 0 quando ligada.
 var chavesMedidorMascara = func() []string {
 	ks := []string{
-		"mascara.paginas",                        // páginas da junção medidas na etapa 2
-		"mascara.palavras_repetidas",             // repetidas(nativo, OCR cheio do .txt, saída)
-		"mascara.bytes",                          // tamanho da saída
-		"mascara.fichas_nativas_perdidas",        // perdidos(fichas do nativo, fichas da saída)
-		"mascara.ocr_cheio_perdidas",             // fichas do OCR cheio fora da saída e do nativo
-		"mascara.ocr_cheio_perdidas_digito",      // dessas, as com dígito
-		"mascara.ocr_cheio_paginas_afetadas",     // páginas com alguma
-		"mascara.linhas_nativas_pintadas",        // caixas pintadas
-		"mascara.linhas_nao_pintadas_invisiveis", // linha com trecho de modo 3 ou 7
-		"mascara.linhas_nao_pintadas_outras",     // girada, sem tamanho, fora da imagem ou sem a informação
-		"mascara.paginas_sem_mascara",            // saída = RBc
-		"mascara.paginas_sem_info_linhas",        // sem infoLinhaNativa: invisível conta como outra
-		"mascara.paginas_ocr_sem_posicao",        // tsv ausente ou desalinhado: OCR depois do nativo
-		"mascara.blocos_erro",                    // bloco sem OCR mascarado
-		"mascara.paginas_erro",                   // páginas desses blocos, fora das chaves acima
+		"mascara.paginas",                 // páginas da junção medidas na etapa 2
+		"mascara.palavras_repetidas",      // repetidas(nativo, OCR cheio do .txt, saída)
+		"mascara.bytes",                   // tamanho da saída
+		"mascara.fichas_nativas_perdidas", // perdidos(fichas do nativo, fichas da saída)
+		// Teto: fichas do OCR cheio fora da saída e do nativo, em toda página
+		// (inclui nativo mal lido pelo OCR cheio e as perdas da RBc nas
+		// páginas com a saída dela). O detalhe está nas chaves abaixo.
+		"mascara.ocr_cheio_perdidas",
+		"mascara.ocr_cheio_perdidas_digito",
+		"mascara.ocr_cheio_paginas_afetadas",
+		"mascara.linhas_nativas_pintadas", // caixas pintadas
+		// Linha com algum trecho de modo 3 ou 7, inclusive a mista (um trecho
+		// visível e outro invisível): não é pintada.
+		"mascara.linhas_nao_pintadas_invisiveis",
+		"mascara.linhas_nao_pintadas_outras", // girada, sem tamanho, fora da imagem ou sem a informação
+		"mascara.paginas_sem_mascara",        // saída = RBc
+		"mascara.paginas_sem_info_linhas",    // sem infoLinhaNativa: invisível conta como outra
+		"mascara.paginas_ocr_sem_posicao",    // tsv ausente ou desalinhado: OCR depois do nativo
+		"mascara.ocr_cheio_paginas_sem_tsv",  // página pintada sem o tsv do OCR cheio: perdas em fora_mascara
+		"mascara.blocos_erro",                // bloco sem OCR mascarado
+		"mascara.paginas_erro",               // páginas desses blocos: entram nas chaves com a saída da RBc
 		"mascara_com_sobra.palavras_repetidas",
 		"mascara_com_sobra.bytes",
 		"mascara_com_sobra.fichas_nativas_perdidas",
 		"mascara_com_sobra.linhas_trocadas",
 		"info.mascara.ocr_ms_total",        // OCR mascarado (render, pintura, tesseract), uma medição
 		"info.mascara.ocr_normal_ms_total", // RunOCRPaginasComCaixas das mesmas páginas, uma medição
+		"info.mascara.ocr_normal_falhou",   // páginas cujo OCR normal falhou: fora dos dois tempos
+	}
+	// Perdas do OCR cheio separadas (ver separarPerdasOCRCheio), cada uma com
+	// as fichas com dígito e as páginas afetadas.
+	for _, k := range chavesPerdas {
+		ks = append(ks, "mascara.ocr_cheio_"+k, "mascara.ocr_cheio_"+k+"_digito", "mascara.ocr_cheio_"+k+"_paginas")
 	}
 	for _, r := range razoesSemMascara {
 		ks = append(ks, "mascara.sem_mascara."+r)
 	}
 	return ks
 }()
+
+// chavesPerdas: sob_mascara (a palavra do OCR cheio tem o centro dentro de
+// uma caixa pintada), fora_mascara (o resto, nas páginas pintadas),
+// descontadas_par (perdida, mas com par numa ficha nativa da mesma faixa: é o
+// nativo mal lido pelo OCR cheio) e sem_mascara (páginas com a saída da RBc:
+// sem máscara ou bloco com erro).
+var chavesPerdas = []string{"perdidas_sob_mascara", "perdidas_fora_mascara", "descontadas_par", "perdidas_sem_mascara"}
 
 // iniciarChavesMascara grava as chaves da etapa 2 com 0 e a folga usada.
 func iniciarChavesMascara(r *relatorioMedicao, c *configMascara) {
@@ -376,21 +397,164 @@ func ocrCheioPerdidas(ocrCheio, nativo, saida string) (total, digito int) {
 	return total, digito
 }
 
+// perdasOCRCheio: as perdas do OCR cheio de uma página pintada, separadas.
+type perdasOCRCheio struct {
+	sob, sobDig, fora, foraDig, desc, descDig int
+	semTSV                                    bool
+}
+
+// separarPerdasOCRCheio reparte as fichas perdidas de ocrCheioPerdidas (o
+// multiconjunto do texto) pelas palavras do tsv do OCR cheio. Cada ficha de
+// cada palavra é uma ocorrência; a palavra está sob a máscara quando o centro
+// da caixa dela cai dentro de um retângulo pintado. As perdidas de uma ficha
+// vão primeiro às ocorrências sob a máscara (conservador para o risco que a
+// etapa mede) e depois às outras, na ordem do tsv. Uma ocorrência perdida
+// cujo dono (atribuirPalavras, a faixa de uma linha nativa) tem um pedaço que
+// casa com ela pelo pareamento da RBc (igual, dobrado ou dígito mal lido) é
+// descontada: é o nativo mal lido pelo OCR cheio, e o nativo está na saída.
+// O desconto ignora o consumo dos pedaços (uma ficha nativa pode descontar
+// mais de uma ocorrência). Com /Rotate diferente de 0 não há dono (a
+// atribuição da RBc não gira) e nada é descontado. Sem tsv, ou com tsv de
+// outro tamanho de imagem, todas as perdidas vão para fora e semTSV é true.
+// Perdidas que sobram sem ocorrência no tsv também vão para fora.
+func separarPerdasOCRCheio(ocrCheio string, cx *ocr.CaixasPagina, nativo, saida string, plano planoMascara, geo *geometriaNativa, larg, alt int) perdasOCRCheio {
+	noNat, naSaida := contarFichas(fichasDoTexto(emNFC(nativo))), contarFichas(fichasDoTexto(emNFC(saida)))
+	resto := map[string]int{}
+	for f, n := range contarFichas(fichasDoTexto(emNFC(ocrCheio))) {
+		if d := max(0, n-max(naSaida[f], noNat[f])); d > 0 {
+			resto[f] = d
+		}
+	}
+	var p perdasOCRCheio
+	soma := func(sob bool, f string, desc bool) {
+		dig := 0
+		if temDigito(f) {
+			dig = 1
+		}
+		switch {
+		case desc:
+			p.desc, p.descDig = p.desc+1, p.descDig+dig
+		case sob:
+			p.sob, p.sobDig = p.sob+1, p.sobDig+dig
+		default:
+			p.fora, p.foraDig = p.fora+1, p.foraDig+dig
+		}
+	}
+	if cx == nil || cx.Largura != larg || cx.Altura != alt {
+		p.semTSV = true
+	} else {
+		dono := make([]int, len(cx.Palavras))
+		for i := range dono {
+			dono[i] = -1
+		}
+		if geo != nil && geo.rotacao == 0 {
+			dono = atribuirPalavras(cx, plano.b, geo.linhas)
+		}
+		type ocorrencia struct {
+			f    string
+			sob  bool
+			dono int
+		}
+		var sob, fora []ocorrencia
+		for w, pal := range cx.Palavras {
+			xc, yc := pal.Esq+pal.Larg/2, pal.Topo+pal.Alt/2
+			dentro := false
+			for _, r := range plano.rets {
+				if xc >= r.x0 && xc < r.x1 && yc >= r.y0 && yc < r.y1 {
+					dentro = true
+					break
+				}
+			}
+			for _, f := range fichasDoTexto(emNFC(pal.Texto)) {
+				if dentro {
+					sob = append(sob, ocorrencia{f, true, dono[w]})
+				} else {
+					fora = append(fora, ocorrencia{f, false, dono[w]})
+				}
+			}
+		}
+		for _, o := range append(sob, fora...) {
+			if resto[o.f] == 0 {
+				continue
+			}
+			resto[o.f]--
+			desc := false
+			if o.dono >= 0 && o.dono < len(geo.linhas) {
+				desc = temParNaFaixa(o.f, pedacosRBc(geo.linhas[o.dono].texto))
+			}
+			soma(o.sob, o.f, desc)
+		}
+	}
+	for f, n := range resto {
+		for range n {
+			soma(false, f, false)
+		}
+	}
+	return p
+}
+
+// temParNaFaixa: a ficha f (normalizada) casa com algum pedaço nativo pelos
+// tipos de par da RBc.
+func temParNaFaixa(f string, pecas []string) bool {
+	for _, tipo := range []tipoPar{parIgual, parDobra, parDigito} {
+		for _, n := range pecas {
+			if ok, _ := casaPedaco(f, n, tipo); ok {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// somarPerda soma uma chave de perda com o dígito e a página afetada.
+func somarPerda(r *relatorioMedicao, chave string, n, dig int) {
+	r.somar("mascara.ocr_cheio_"+chave, float64(n))
+	r.somar("mascara.ocr_cheio_"+chave+"_digito", float64(dig))
+	if n > 0 {
+		r.somar("mascara.ocr_cheio_"+chave+"_paginas", 1)
+	}
+}
+
 // --- cache próprio ---
 
 // versaoCacheMascara: a versão das entradas de <saída>/cache-mascara; o cache
-// do OCR cheio (<saída>/cache) não é lido nem gravado por esta etapa.
-const versaoCacheMascara = 1
+// do OCR cheio (<saída>/cache) não é gravado por esta etapa. Versão 2: com o
+// hash do plano.
+const versaoCacheMascara = 2
 
 // entradaMascara: o resultado de uma página na etapa 2.
 type entradaMascara struct {
-	Versao     int
-	SemMascara string // razão; "" = OCR mascarado feito
-	Larg, Alt  int    // da imagem renderizada
-	Texto      string // .txt do tesseract sobre a imagem pintada
-	TSV        *ocr.CaixasPagina
-	MsMascara  float64 // parte da página no tempo do bloco mascarado
-	MsNormal   float64 // parte da página no tempo do OCR normal do bloco
+	Versao       int
+	SemMascara   string // razão; "" = OCR mascarado feito
+	Larg, Alt    int    // da imagem renderizada
+	Plano        string // hashPlano das caixas pintadas; vazio = entrada inválida
+	Texto        string // .txt do tesseract sobre a imagem pintada
+	TSV          *ocr.CaixasPagina
+	MsMascara    float64 // parte da página no tempo do bloco mascarado
+	MsNormal     float64 // parte da página no tempo do OCR normal do bloco
+	NormalFalhou bool    // o OCR normal cronometrado falhou: nenhum dos dois tempos conta
+}
+
+// razaoErroBloco: a página de um bloco sem OCR mascarado. Sai com a saída da
+// RBc, como a sem máscara, mas conta só em paginas_erro.
+const razaoErroBloco = "erro_bloco"
+
+// hashPlano resume o que foi pintado: a razão de sem máscara, o tamanho da
+// imagem, a folga, as constantes da caixa e os retângulos. Uma entrada do
+// cache com outro hash é refeita.
+func hashPlano(p planoMascara, larg, alt, folga int) string {
+	h := sha256.New()
+	fmt.Fprintf(h, "%s|%d|%d|%d|%g|%g|%v", p.semMascara, larg, alt, folga, mascaraAcima, mascaraAbaixo, p.rets)
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// entradaValida: a entrada do cache é desta versão e foi feita com as mesmas
+// caixas que a página pede hoje.
+func entradaValida(e entradaMascara, ok bool, p paginaParaMascara, folga int) bool {
+	if !ok || e.Versao != versaoCacheMascara || e.Plano == "" {
+		return false
+	}
+	return e.Plano == hashPlano(planejarMascara(p.p.tarefa, p.p.linhasInfo, e.Larg, e.Alt, folga), e.Larg, e.Alt, folga)
 }
 
 func caminhoCacheMascara(saida, hash string, folga int) string {
@@ -674,7 +838,8 @@ func ocrMascaradoBloco(ctx context.Context, f ferramentasMascara, caminho string
 			return nil, err
 		}
 		plano := planejarMascara(p.p.tarefa, p.p.linhasInfo, im.larg, im.alt, folga)
-		e := entradaMascara{Versao: versaoCacheMascara, SemMascara: plano.semMascara, Larg: im.larg, Alt: im.alt}
+		e := entradaMascara{Versao: versaoCacheMascara, SemMascara: plano.semMascara, Larg: im.larg, Alt: im.alt,
+			Plano: hashPlano(plano, im.larg, im.alt, folga)}
 		out[p.p.pg] = e
 		if plano.semMascara != "" {
 			continue
@@ -699,14 +864,15 @@ func ocrMascaradoBloco(ctx context.Context, f ferramentasMascara, caminho string
 	ini = time.Now()
 	_, errNormal := ocrNormalMascara(ctx, caminho, pintadas, "normal", nil)
 	msNormal := float64(time.Since(ini).Microseconds()) / 1000
-	if errNormal != nil {
-		msNormal = 0
-	}
 	for i, pg := range pintadas {
 		e := out[pg]
 		e.Texto, e.TSV = res[i].Texto, res[i].Caixas
-		e.MsMascara = msMascara / float64(len(pintadas))
-		e.MsNormal = msNormal / float64(len(pintadas))
+		if errNormal != nil {
+			e.NormalFalhou = true
+		} else {
+			e.MsMascara = msMascara / float64(len(pintadas))
+			e.MsNormal = msNormal / float64(len(pintadas))
+		}
 		out[pg] = e
 	}
 	return out, nil
@@ -729,7 +895,7 @@ func medirMascaraPDF(t *testing.T, ctx context.Context, r *relatorioMedicao, sai
 	cache := lerCacheMascara(saida, hash, c.folgaPx)
 	var faltam []paginaParaMascara
 	for _, p := range paginas {
-		if e, ok := cache[p.p.pg]; !ok || e.Versao != versaoCacheMascara {
+		if e, ok := cache[p.p.pg]; !entradaValida(e, ok, p, c.folgaPx) {
 			faltam = append(faltam, p)
 		}
 	}
@@ -755,25 +921,30 @@ func medirMascaraPDF(t *testing.T, ctx context.Context, r *relatorioMedicao, sai
 	}
 	for _, p := range paginas {
 		e, ok := cache[p.p.pg]
-		if !ok || e.Versao != versaoCacheMascara {
+		if !entradaValida(e, ok, p, c.folgaPx) {
+			// Bloco com erro: a página entra com a saída da RBc, para a Q4
+			// comparar o mesmo conjunto de páginas.
 			r.somar("mascara.paginas_erro", 1)
-			continue
+			e = entradaMascara{Versao: versaoCacheMascara, SemMascara: razaoErroBloco}
 		}
 		somarMascaraPagina(r, p, e, c.folgaPx)
 	}
 }
 
 // somarMascaraPagina soma as chaves da etapa 2 de uma página. Página sem
-// máscara sai com a saída da RBc, para os totais valerem sobre as mesmas
-// páginas que os da RBc.
+// máscara ou de bloco com erro sai com a saída da RBc, para os totais valerem
+// sobre as mesmas páginas que os da RBc.
 func somarMascaraPagina(r *relatorioMedicao, p paginaParaMascara, em entradaMascara, folga int) {
 	tarefa, ocrCheio := p.p.tarefa, p.e.TextoTxt
 	nativo := tarefa.fallback
 	r.somar("mascara.paginas", 1)
 	saida, saidaSobra := "", ""
+	var perdas perdasOCRCheio
 	if em.SemMascara != "" {
-		r.somar("mascara.paginas_sem_mascara", 1)
-		r.somar("mascara.sem_mascara."+em.SemMascara, 1)
+		if em.SemMascara != razaoErroBloco {
+			r.somar("mascara.paginas_sem_mascara", 1)
+			r.somar("mascara.sem_mascara."+em.SemMascara, 1)
+		}
 		saida, _ = conteudoAposOCRComCaixas(tarefa, ocrCheio, caixasParaJuncao(tarefa, p.e.TSV))
 		saidaSobra = saida
 	} else {
@@ -793,8 +964,16 @@ func somarMascaraPagina(r *relatorioMedicao, p paginaParaMascara, em entradaMasc
 		res := juntarVariante(em.Texto, nativo, tarefa.linhasAcima, tarefa.geo, em.TSV, opcoesVariante{sobra: true})
 		saidaSobra = res.saida
 		r.somar("mascara_com_sobra.linhas_trocadas", float64(len(res.trocadas)))
-		r.somar("info.mascara.ocr_ms_total", em.MsMascara)
-		r.somar("info.mascara.ocr_normal_ms_total", em.MsNormal)
+		if em.NormalFalhou {
+			r.somar("info.mascara.ocr_normal_falhou", 1)
+		} else {
+			r.somar("info.mascara.ocr_ms_total", em.MsMascara)
+			r.somar("info.mascara.ocr_normal_ms_total", em.MsNormal)
+		}
+		perdas = separarPerdasOCRCheio(ocrCheio, p.e.TSV, nativo, saida, plano, tarefa.geo, em.Larg, em.Alt)
+		if perdas.semTSV {
+			r.somar("mascara.ocr_cheio_paginas_sem_tsv", 1)
+		}
 	}
 	pedNat, pedOCR := pedacosMedidor(nativo), pedacosMedidor(ocrCheio)
 	fichNat := fichasDoTexto(emNFC(nativo))
@@ -809,6 +988,13 @@ func somarMascaraPagina(r *relatorioMedicao, p paginaParaMascara, em entradaMasc
 	if perd > 0 {
 		r.somar("mascara.ocr_cheio_paginas_afetadas", 1)
 	}
+	if em.SemMascara != "" {
+		somarPerda(r, "perdidas_sem_mascara", perd, dig)
+		return
+	}
+	somarPerda(r, "perdidas_sob_mascara", perdas.sob, perdas.sobDig)
+	somarPerda(r, "perdidas_fora_mascara", perdas.fora, perdas.foraDig)
+	somarPerda(r, "descontadas_par", perdas.desc, perdas.descDig)
 }
 
 // contarEscuros: pixels abaixo de 128 na imagem (para os testes).
