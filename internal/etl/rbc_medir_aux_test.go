@@ -641,6 +641,8 @@ func medirPaginaJuncao(t *testing.T, r *relatorioMedicao, tarefa ocrTask, e entr
 		r.somar("rbc.paginas_saida_diferente", 1)
 	}
 	r.somar("info.pedaco_curto_a_menos", float64(curtosAMenos(pedSaida, pedSaidaRBc)))
+	somarDiagRBc(r, diagPagina{tarefa: tarefa, texto: texto, txt: txt, saidaR100m: saidaR100m, saidaRBc: saidaRBc,
+		reserva: reserva, comOCR: comOCR, caixas: caixas})
 
 	// As contagens da RBc só onde ela foi avaliada: sem a reserva e com nativo.
 	if !comOCR || nativo == "" {
@@ -803,7 +805,7 @@ var (
 // não sumir.
 func novoRelatorioMedicao() relatorioMedicao {
 	var r relatorioMedicao
-	for _, k := range slices.Concat(chavesMedidorR100m, chavesMedidorRBc) {
+	for _, k := range slices.Concat(chavesMedidorR100m, chavesMedidorRBc, chavesMedidorDiag) {
 		r.somar(k, 0)
 	}
 	return r
