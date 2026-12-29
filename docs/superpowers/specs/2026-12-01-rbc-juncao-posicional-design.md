@@ -20,6 +20,8 @@ O código daquele medidor não existe mais (o `cp10-cache` e a worktree `cp10-me
 
 Para cada linha nativa com posição conhecida, a RBc procura, nas caixas de palavra que o tesseract devolve (tsv), as palavras do OCR que caem dentro da faixa da linha. Se essas palavras formam um trecho contíguo de uma só linha do OCR e **cada pedaço delas tem um par próprio na linha nativa**, o trecho sai do OCR e a linha nativa entra no lugar dele. O resto da página segue a R100m, com as linhas trocadas já contadas como presentes.
 
+Desde 2026-12-28 a regra é a combinada da seção 11: o campo não precisa ser contíguo nem estar numa linha só, há o par aproximado, e o pedaço sem par fica depois da linha nativa em vez de impedir a troca.
+
 ## 3. A regra em termos exatos
 
 ### 3.1 Entradas
@@ -75,6 +77,8 @@ O **campo** de `L` é o conjunto das palavras atribuídas a `L`. O campo só é 
 
 Faltando qualquer item, `L` não é trocada e segue a R100m.
 
+Mudou em 2026-12-28 (11.2): os itens 2 e 3 caem, e o item 5 deixa de impedir a troca (o pedaço sem par fica como sobra).
+
 ### 3.7 Pares (o que é "conservador")
 
 Os pedaços são as sequências de letras e dígitos de **qualquer tamanho**, em NFC e normalizados por `normalizarPalavra` (`lingua.go:189`: minúsculas, sem acento). Isso é mais estrito que as fichas: um `de` ou um `a` do OCR também precisa de par (Q3, decidida).
@@ -91,6 +95,8 @@ O pareamento consome: cada pedaço nativo serve a um só pedaço do OCR. A ordem
 
 "Conservador" quer dizer isto: **nenhuma palavra do OCR sai sem um par na linha nativa que entra no lugar dela**. A RB sem esse filtro perdia 879 palavras do OCR sem equivalente nativo em 2026-11-22; a RBc, 0.
 
+Mudou em 2026-12-28 (11.2): depois das três etapas há a do par aproximado, e o pedaço do OCR sem par fica na saída como sobra em vez de impedir a troca.
+
 ### 3.8 Quando o nativo prevalece
 
 No par por dobra ou por dígito trocado, o texto que fica é o nativo. O texto nativo de uma linha visível é o que o PDF diz; o OCR dessa mesma linha é a leitura da renderização desse texto. Uma divergência de dígito ali é erro de leitura do OCR. Na medição de 2026-11-22, 256 das 379 fichas com dígito tiradas do OCR tinham dígito diferente do nativo; as outras 123 eram iguais ou iguais pela dobra.
@@ -99,7 +105,7 @@ Exceção: texto nativo invisível (modo de renderização `Tr 3`, típico da ca
 
 ### 3.9 A troca e o resto da página
 
-1. Na linha do texto do OCR que corresponde à linha do tsv do campo (pela pré-condição 6), a linha é remontada assim: as palavras da linha (`strings.Fields`, pela pré-condição 6 iguais às do tsv) que vêm antes do campo, a linha nativa e as palavras que vêm depois, unidas por um espaço simples. A linha nativa entra como `linhasNativas` a devolve: o texto original (sem NFC), sem espaços nas pontas. Exemplo exato: linha do OCR `Fls. 12 assinado em 06/11/2025 por`, campo `assinado em 06/11/2025`, linha nativa `  assinado em 05/11/2025 ` dá `Fls. 12 assinado em 05/11/2025 por`. Duas linhas nativas na mesma linha do OCR, com campos disjuntos, trocam as duas, cada uma no seu lugar. As demais linhas do OCR, as vazias e a ordem ficam como estão.
+1. Na linha do texto do OCR que corresponde à linha do tsv do campo (pela pré-condição 6), a linha é remontada assim: as palavras da linha (`strings.Fields`, pela pré-condição 6 iguais às do tsv) que vêm antes do campo, a linha nativa e as palavras que vêm depois, unidas por um espaço simples. A linha nativa entra como `linhasNativas` a devolve: o texto original (sem NFC), sem espaços nas pontas. Exemplo exato: linha do OCR `Fls. 12 assinado em 06/11/2025 por`, campo `assinado em 06/11/2025`, linha nativa `  assinado em 05/11/2025 ` dá `Fls. 12 assinado em 05/11/2025 por`. Duas linhas nativas na mesma linha do OCR, com campos disjuntos, trocam as duas, cada uma no seu lugar. As demais linhas do OCR, as vazias e a ordem ficam como estão. Com a regra de 2026-12-28 (11.2.3 e 11.2.4), as sobras vêm logo depois da linha nativa, e o campo espalhado por várias linhas do tsv entra no lugar da primeira palavra dele.
 2. O texto resultante passa pela R100m com as linhas trocadas marcadas como presentes e com as fichas delas já consumidas antes do laço (`consumido` começa com elas). **Uma linha não trocada só conta como presente se também conta como presente na R100m sobre o texto original do OCR.** A presença da R100m (o laço de `juntarOCRComNativo` sobre o texto original, sem nenhuma troca) é calculada antes, na mesma página. Na passada sobre o texto modificado, a condição da R100m é testada primeiro: a linha que a R100m dava como ausente é ausente na RBc, é inserida e **não consome nenhuma ficha**; só a linha presente na R100m passa ao teste de contagem sobre o texto modificado, e só ela consome, se passar. A linha sem fichas que está presente na R100m é testada de novo, com o `Contains` de `linhaNativaPresente` (`pdf_juncao.go:132-133`) sobre o texto modificado. Quando nenhuma linha falta, o atalho de `juntarOCRComNativo` (`pdf_juncao.go:178-179`) devolve o texto modificado, como devolve hoje o texto do OCR. A âncora, as quatro regras de colocação e `linhasAcima` não mudam. Esta regra dá a garantia por linha da decisão d2 do dono (ver o fim de 3.9).
 3. **Inserção induzida pela troca.** Uma linha nativa `L2` que na R100m contava como presente graças às fichas do campo trocado (`L2` repete palavras de `L`) perde essas ocorrências: elas saíram com o campo, e as da linha nativa de `L` já estão consumidas. `L2` passa a ser inserida. Há repetição, não perda: as fichas de `L2` estão na linha inserida. Um caso de tabela (7.3, caso 13) fixa isso, e a medição conta essas inserções (8.2).
 
@@ -219,7 +225,7 @@ Com `paginaComXObjects`, `imagemXObject` e `primeiraPagina` (já usados em `pdf_
 
 ### 7.3 `internal/etl`, `juntarPosicional` (pura, `geo` e `caixas` montados no teste)
 
-Casos de tabela, cada um com a saída exata:
+Casos de tabela, cada um com a saída exata (com a regra de 2026-12-28, os casos 3c a 3f, 4, 5, 14, 15b e 16a passam a trocar, com sobra ou pela geometria; a tabela guarda as duas saídas, e P2 aceita o par aproximado, 11.3):
 
 1. Campo idêntico à linha nativa: a linha nativa substitui o campo e não aparece duas vezes.
 2. `06/11/2025` no OCR, `05/11/2025` no nativo: sai o nativo.
@@ -305,7 +311,7 @@ Desvios aceitos no plano (`docs/superpowers/plans/2026-12-01-rbc-juncao-posicion
 Obrigatórios (qualquer falha reprova):
 
 1. Preservação, pela decisão d2 do dono ("Por linha + fichas zero"): na RBc, fichas nativas perdidas = 0 (absoluto; inclui as com dígito), e o contador "linhas inseridas pela R100m que não saem inteiras na RBc" (8.2) = 0. As palavras nativas perdidas por pedaço e a comparação por (página, pedaço curto) com a R100m são informativas, não critério.
-2. Palavras do OCR tiradas sem par = 0.
+2. Palavras do OCR tiradas sem par = 0. Desde 2026-12-28, com o par aproximado contado como par (11.3).
 3. Texto do `.txt` igual ao do `stdout` em todos os blocos, e nenhuma divergência entre o conteúdo das páginas da junção que sai do pipeline e o do medidor (8.1, passo 5).
 4. Tempo total de OCR dos blocos com tsv no máximo 3% acima do caminho de hoje, e tempo total por ZIP no máximo 3% acima do processamento sem a RBc (medianas das 3 repetições). Em 2026-11-27, os blocos ficaram em +0,9%.
 5. Ganho (Q4, decidida pelo dono): palavras repetidas pelo menos 10% abaixo da R100m e bytes das páginas da junção abaixo da R100m, sempre com os dois contadores do item 1 em zero. Em 2026-11-22, −36% e −4,7%.
@@ -333,4 +339,46 @@ Não há pergunta em aberto.
 - **Q4. Ganho mínimo para adotar** (dono): palavras repetidas pelo menos 10% abaixo da R100m e bytes das páginas da junção abaixo da R100m, sempre com a preservação de 8.3.1 (decisão d2: fichas nativas perdidas = 0 e nenhuma linha que a R100m insere fora da saída da RBc).
 - **d2. O que a RBc preserva** (dono): "Por linha + fichas zero" (3.9). A contagem por pedaço curto contra a R100m é só informativa.
 - **Q5. Texto nativo invisível** (orquestrador): (a) linha com trecho em `Tr 3` ou `Tr 7` não é trocada.
+
+## 11. Adendo de 2026-12-28: a regra combinada
+
+### 11.1 Decisão do dono
+
+Pergunta de 2026-12-28, "RBc após as duas etapas: qual caminho levar à produção?". Resposta, ao pé da letra: "Combinada (sobra + par aproximado + geometria): 941 repetidas, aceitando par aproximado (distância 1, dígito exato) como par na 8.3.2".
+
+A regra da RBc passa a ser a variante `combinada` do medidor da etapa 1 (`juntarVariante` com as três opções, `internal/etl/rbc_medir_variantes_test.go`). Este adendo prevalece sobre as seções 2, 3.6, 3.7, 3.9.1, 7.3 e 8.3.2 onde elas o contradizem. O resto da spec não muda: pré-condições (3.2), coordenadas (3.3), faixa (3.4), atribuição (3.5), elegibilidade (3.8), a passada da R100m sobre o texto trocado (3.9.2 a 3.9.4) e a preservação d2.
+
+### 11.2 A regra
+
+1. **Campo pela geometria.** O campo de `L` são todas as palavras do tsv atribuídas a `L` (3.5), na ordem do tsv. Não precisam ser contíguas nem estar numa só linha do tsv. Os itens 2 e 3 de 3.6 deixam de valer. Os itens 1 (não vazio) e 4 (pelo menos uma ficha) continuam.
+2. **Pares.** As três etapas de 3.7 (igual, dobra, dígito trocado) continuam, na mesma ordem e com o mesmo consumo. Depois delas vem uma quarta, o **par aproximado**: o pedaço do OCR tem 4 runas ou mais, nenhum dos dois lados tem dígito, e a distância de edição (Levenshtein por runa, sobre os pedaços já normalizados) é no máximo 1, ou no máximo 2 quando o pedaço nativo tem 7 runas ou mais. Pedaço com dígito só faz par pelas etapas de 3.7: `50012345` contra `5001234` não faz par aproximado. Pedaço de 3 runas (`azo` contra `prazo`) também não.
+3. **Troca com sobra.** O campo é trocado mesmo com pedaço do OCR sem par. Os pedaços sem par (as sequências de letras e dígitos do campo, em NFC, como estavam no OCR) ficam logo depois da linha nativa, na mesma linha, separados por espaço. Um campo sem nenhum par também é trocado: a linha nativa entra e o OCR do campo fica como sobra. A pontuação do campo sai junto com as palavras; ela não é pedaço.
+4. **Lugar da troca.** A linha nativa (e as sobras) entram no lugar da primeira palavra do campo. As outras palavras do campo saem das suas linhas do OCR. Uma linha do OCR que fica sem nenhuma palavra sai do texto. Com campo contíguo numa linha só, isso é a troca de 3.9.1.
+
+"Conservador" (3.7) passa a querer dizer: nenhum pedaço do OCR sai sem par, contando o par aproximado como par. O pedaço sem par fica na saída.
+
+### 11.3 Critério de aceite (8.3) com a regra nova
+
+Os cinco obrigatórios de 8.3 continuam. Muda só o item 2: **palavras do OCR tiradas sem par = 0, com o par aproximado contado como par**. O oráculo de 7.3 (P2) e a chave `aceite.palavras_ocr_tiradas_sem_par` do medidor aceitam o par aproximado pela regra de 11.2.2, refeita por conta própria. Os pares aproximados saem numa chave própria, `rbc.pares_aproximados`, e os pedaços mantidos como sobra em `rbc.pedacos_mantidos`. O item 1 (fichas nativas perdidas = 0, sem tolerância, e nenhuma linha que a R100m insere fora da saída) não muda.
+
+O medidor ganha uma conferência: em cada página avaliada, a saída da RBc de produção é igual à de `var.combinada` (`var.conferencia_combinada_divergente`; qualquer divergência reprova a rodada).
+
+### 11.4 Números medidos (etapa 1, só contagens, `.orquestracao/rbc/medicao/etapa1-variantes.txt`)
+
+170 páginas da junção. Rodada só de contagem: os tempos (8.3.4) ficam para a medição da produção.
+
+| Chave | R100m | Combinada |
+|---|---|---|
+| palavras repetidas | 3.144 | 941 (−70%) |
+| bytes | 274.973 | 261.921 (−4,7%) |
+| fichas nativas perdidas | 0 | 0 |
+| linhas inseridas | 534 | 308 |
+
+Combinada, também: 599 linhas trocadas, 129 páginas em que agiu, 91 pares aproximados, 770 pedaços mantidos em 225 linhas trocadas com sobra, conferências P4 e de pedaços tirados com 0 erro. Pelo oráculo estrito da época, 91 pedaços do OCR saíram sem par: são os 91 pares aproximados, que 11.3 passa a aceitar.
+
+### 11.5 Riscos novos
+
+- **Par aproximado entre palavras diferentes.** `prazo` e `praza` fazem par; o nativo prevalece. A medição conta esses pares.
+- **Sobra.** O pedaço do OCR sem par fica na saída depois da linha nativa, sem a pontuação. É repetição possível, não perda.
+- **Campo pela geometria.** Uma palavra de outra linha do tsv atribuída a `L` sai do lugar dela e, se não tiver par, vai para depois da linha nativa.
 
