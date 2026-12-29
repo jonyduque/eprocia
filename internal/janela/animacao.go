@@ -70,7 +70,7 @@ func suavizar(t float64) float64 {
 // Estado guarda o que Preparar mudou na janela, para Repor desfazer.
 type Estado struct {
 	X, Y    int // posição original, em pixels físicos
-	DX, DY  int // deslize total; zero quando maximizada
+	DX, DY  int // deslize total; zero sem deslize (PodeDeslizar)
 	ExStyle uintptr
 }
 
