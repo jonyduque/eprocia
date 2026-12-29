@@ -1,6 +1,6 @@
 # Catálogo de tipos para omitir (F-AC-13)
 
-Data: 2026-12-28. Base lida: `origin/main` d9612bc. Ajustada no mesmo dia depois da revisão sem contexto (abertura e troca de versão, validação alinhada a `tipoDocumento`, ordem e chips à vista). Achado de origem: F-AC-13 em `docs/revisao/2026-11-10-relatorio.md:3007`. O placeholder do campo atual já foi trocado num commit à parte (seção 9).
+Data: 2026-12-28. Base lida: `origin/main` d9612bc. Ajustada no mesmo dia depois da revisão sem contexto (abertura e troca de versão, validação alinhada a `tipoDocumento`, ordem e etiquetas à vista) e, em seguida, com o pedido do dono de etiquetas e lista padrão editável. Achado de origem: F-AC-13 em `docs/revisao/2026-11-10-relatorio.md:3007`. O placeholder do campo atual já foi trocado num commit à parte (seção 9).
 
 ## 1. Problema
 
@@ -11,6 +11,7 @@ Decisões do dono:
 - 2026-11-09: "a lista já vem com alguns tipos, e cresce com os tipos de documento que já apareceram nos processos."
 - 2026-11-18: "a direção é o catálogo de tipos que cresce com os tipos já vistos nos processos (binding novo no Go)."
 - 2026-12-28: a lista vem de "Vistos + lista fixa dos códigos comuns do Eproc"; o campo livre continua, "junto do catálogo"; o catálogo fica "em um arquivo à parte" (não no `config.json`).
+- 2026-12-28, pedido seguinte: "Quero que os tipos sejam mostrados como etiquetas, que podem ser ativadas ou desativadas. Nas etiquetas que não sejam da lista padrão deve ter um botão em formato de ícone para salvar o tipo, assim como os tipos da lista padrão deve ter um para excluir dela."
 
 ## 2. De onde vem o tipo
 
@@ -37,24 +38,26 @@ Pacote folha novo, `internal/tipos` (só stdlib; não importa `etl`, `config` ne
 - **Nome:** `tipos.json`, na pasta de dados (`App.pastaDados`, `%AppData%\eprocIA`, `main.go:107`). Sem pasta de dados, o catálogo fica só em memória.
 - **Formato:**
   ```json
-  {"versao": 1, "tipos": [{"codigo": "EXTR", "vezes": 12, "visto_em": "2026-12-28"}]}
+  {"versao": 1, "padrao": ["COMP", "EXTR", "INIC", "PRONT"], "tipos": [{"codigo": "EXTR", "vezes": 12, "visto_em": "2026-12-28"}]}
   ```
-- **O que guarda, e só isso:** o código; `vezes`, quantas execuções de ZIP o tinham (ordena a lista, os mais frequentes primeiro); `visto_em`, a data local da última vez, sem hora (decide quem sai quando o limite estoura). Nenhum nome de arquivo, processo ou parte. Os códigos fixos não são gravados; eles vêm da constante.
-- **Limite:** 300 códigos. Ao passar, saem os de `visto_em` mais antigo (empate: menor `vezes`, depois ordem alfabética). Um código marcado em `OmitirTipos` nunca é cortado da tela, porque a tela junta o catálogo com a config (seção 5.1).
+- **O que guarda, e só isso:** `padrao`, a lista padrão do usuário (seção 4); em `tipos`, os vistos: o código, `vezes`, quantas execuções de ZIP o tinham (ordena a lista, os mais frequentes primeiro), e `visto_em`, a data local da última vez, sem hora (decide quem sai quando o limite estoura). Um código pode estar nas duas listas. Nenhum nome de arquivo, processo ou parte.
+- **`padrao` ausente** (arquivo que não existe, ou que não tem o campo): a lista padrão é a semente, `tipos.Semente`. `padrao` presente, mesmo vazio (`[]`), vale como está: um código da semente que o usuário excluiu não volta.
+- **Limite:** 300 vistos e 100 na lista padrão. Ao passar de 300, saem os vistos de `visto_em` mais antigo (empate: menor `vezes`, depois ordem alfabética); o corte não toca a lista padrão. A lista padrão cheia recusa `SalvarTipoPadrao` (seção 5.1). Um código ativo em `OmitirTipos` nunca é cortado da tela, porque a tela junta o catálogo com a config (seção 4).
 - **Gravação atômica:** temporário `tipos-*.tmp` na mesma pasta, `Sync`, `Close` e rename por cima, com uma nova tentativa do rename após 200 ms, como `historico.Gravador.escreverLocked` (`internal/historico/gravador.go:218-256`). Falhando, apaga o temporário. A abertura apaga `tipos-*.tmp` que tenham sobrado.
-- **Quando grava:** com atraso de 1 s depois do último registro (debounce), para não pôr disco no caminho do item. `Fechar` grava o que estiver pendente e passa a recusar gravações; o `App` o chama no `shutdown`.
+- **Quando grava:** o registro de vistos, com atraso de 1 s depois do último (debounce), para não pôr disco no caminho do item. Salvar ou excluir da lista padrão grava na hora (cancela o debounce pendente e grava tudo), porque a tela só mostra "Salvo" depois que o arquivo foi escrito. `Fechar` grava o que estiver pendente e passa a recusar gravações; o `App` o chama no `shutdown`.
 - **Abertura e troca de versão:** a mesma regra do histórico (`app_historico.go`), separando a leitura do gravador:
   - **Leitura** (`tipos.Carregar`) na partida, em todo processo, inclusive o `--apos-atualizar`: o antigo já fechou o arquivo antes de iniciar o novo, então o que está em disco é final.
   - **Gravador** (`tipos.NovoGravador`, que apaga os `tipos-*.tmp` que sobraram): no processo normal, na partida; no `--apos-atualizar`, só depois que o processo antigo sai, em `arranqueApos` (`app_atualizacao.go:303-309`), ao lado de `ligarHistoricoAdiado`. Antes disso, um `tipos-*.tmp` pode ser do antigo ainda gravando. Nesse intervalo a fila está retida (`Soltar` vem depois), então não há registro; se houvesse, ficaria só em memória e iria ao disco quando o gravador abrisse.
   - **Troca de versão:** o `Ambiente` do atualizador tem um só `Gravador` (`app_atualizacao.go:260`, hoje `historicoAtualizacao`). Ele passa a ser um adaptador que chama os dois na ordem: `Fechar` do histórico e depois o do catálogo, antes do reinício; no rollback, `Reabrir` de ambos (`app_historico.go:195`), que volta a aceitar gravações e agenda o que ficou em memória. Como no histórico, uma falha de escrita no `Fechar` vai ao log e devolve nil: a troca segue.
   - **Testes:** `TestTipos_AposAtualizarAdia` (no `--apos-atualizar`, um `tipos-*.tmp` do antigo continua no disco até `arranqueApos`, e só então é apagado; espelha `TestHistorico_AposAtualizarAdia`, `app_historico_test.go:298`); `TestTipos_TrocaFechaEReabre` (depois do `Fechar` um registro não grava; depois do `Reabrir` grava, com o que entrou na espera; espelha `TestHistorico_TrocaFechaEReabre`, `:325`); `TestTipos_TrocaComFalhaSegue` (falha de escrita no `Fechar` devolve nil; espelha `:389`); `TestAtualizacao_GravadorFechaOsDois` (o adaptador fecha e reabre histórico e catálogo, e uma falha num não impede o outro).
-- **Arquivo corrompido:** JSON ilegível é renomeado para `tipos.json.corrompido-<data-hora>` e o catálogo começa vazio (os fixos continuam). `versao` acima de 1 ou erro de leitura que não seja "não existe": o catálogo carrega vazio e fica protegido, sem gravar por cima, até o fim da sessão. Um código que não passa em `CodigoRegistravel` dentro de um arquivo legível é descartado na carga.
-- **Falha de gravação:** vai só ao log (`slog`, sem caminho de usuário). O catálogo é uma conveniência; perder um registro não afeta nenhum TXT. Não há aviso na tela.
-- **Concorrência:** a fila processa um item por vez (`etl.Queue`), mas o binding de leitura roda em outra goroutine do Wails. O catálogo tem um `sync.Mutex` próprio. `Registrar` só atualiza o mapa em memória e agenda a gravação; nunca bloqueia em disco nem chama a fila. `Listar` devolve uma cópia. Não há lock compartilhado com `q.emitMu` nem com o histórico.
+- **Arquivo corrompido:** JSON ilegível é renomeado para `tipos.json.corrompido-<data-hora>` e o catálogo começa sem vistos e com a semente como lista padrão (a lista do usuário se perde; o arquivo renomeado fica para quem quiser recuperar). `versao` acima de 1 ou erro de leitura que não seja "não existe": o catálogo carrega com a semente e sem vistos e fica protegido, sem gravar por cima, até o fim da sessão. Na carga, um visto que não passa em `CodigoRegistravel` e um código da lista padrão que não passa em `CodigoValido` são descartados.
+- **Falha de gravação dos vistos:** vai só ao log (`slog`, sem caminho de usuário). Perder um registro não afeta nenhum TXT. Não há aviso na tela.
+- **Falha ao salvar ou excluir da lista padrão:** o usuário pediu a ação e espera vê-la gravada. O binding desfaz a mudança em memória e devolve um erro de texto fixo (seção 5.1), que vai para o aviso do pé do painel, como os outros erros de configuração.
+- **Concorrência:** a fila processa um item por vez (`etl.Queue`), mas o binding de leitura roda em outra goroutine do Wails. O catálogo tem um `sync.Mutex` próprio. `Registrar` só atualiza o mapa em memória e agenda a gravação; nunca bloqueia em disco nem chama a fila. `Listar` devolve uma cópia. `SalvarPadrao` e `ExcluirPadrao` gravam com o mutex do catálogo travado (o arquivo é pequeno e a ação é do usuário), o que serializa a escrita com o debounce. Não há lock compartilhado com `q.emitMu` nem com o histórico.
 
-## 4. A lista fixa
+## 4. A lista padrão
 
-Constante no Go, `tipos.Fixos`, com os códigos que a documentação do projeto já cita como códigos do Eproc:
+A lista padrão é do usuário e fica no `tipos.json` (`padrao`). Ele a monta com os ícones das etiquetas (seção 5.2): põe nela um tipo visto ou digitado e tira dela qualquer tipo. Ela parte de uma semente, a constante `tipos.Semente`, usada só enquanto o arquivo não tem `padrao` (seção 3). A semente traz os códigos que a documentação do projeto já cita como códigos do Eproc:
 
 | Código | Fonte no repositório |
 |---|---|
@@ -63,11 +66,21 @@ Constante no Go, `tipos.Fixos`, com os códigos que a documentação do projeto 
 | `COMP` | mesma linha |
 | `PRONT` | mesma linha |
 
-Nenhum outro código entra sem fonte: os nomes dos testes (`SENT`, `PET`, `PROC`, `LAUDO`, `DESPADEC`, `OUT`...) são fictícios e não provam que o Eproc os usa. A lista e as descrições são pergunta ao dono (p1, p2).
+Nenhum outro código entra sem fonte: os nomes dos testes (`SENT`, `PET`, `PROC`, `LAUDO`, `DESPADEC`, `OUT`...) são fictícios e não provam que o Eproc os usa. A semente é só o ponto de partida; o próprio dono monta a lista dele (p1). Descrições são a p2.
 
-**Junção com os vistos.** A lista mostrada é a união, sem repetição, de três fontes: os códigos de `OmitirTipos`, os fixos e os vistos. Ordem: primeiro os vistos, por `vezes` decrescente e depois alfabética; em seguida os fixos ainda não vistos, em ordem alfabética; por último os de `OmitirTipos` que não estão em nenhuma das duas, com a marca "ainda não visto". Um fixo que já apareceu ocupa a posição de visto.
+**Excluir não é esquecer.** Tirar um tipo da lista padrão não apaga o que se sabe dele:
 
-**Quando a ordem é calculada.** Só quando a lista fica visível: ao montar e quando o painel ou o bloco Processamento passa de recolhido a aberto. Com a lista visível, nada reordena: nem marcar, nem o evento `tipos:catalogo`. O evento recebido com a lista visível só acrescenta os códigos novos no fim, na ordem alfabética entre eles; com a lista oculta, ele só marca que a próxima abertura recalcula (o que ela já faz). Assim um chip nunca sai de baixo do ponteiro nem do foco.
+- se ele já apareceu num processo (está nos vistos), continua na tela como visto, com o ícone de salvar;
+- se nunca apareceu e está inativo, some da tela;
+- se nunca apareceu e está ativo (omitido), continua omitido e visível, como "ainda não visto", com o ícone de salvar. Excluir da lista padrão não muda `OmitirTipos`: tirar da lista e deixar de omitir são decisões separadas, e a etiqueta ativa precisa continuar à vista para o usuário poder desativá-la. Quando ele a desativa, ela some na próxima abertura (regra da ordem, abaixo).
+
+**Junção.** A lista mostrada é a união, sem repetição, de três fontes: a lista padrão, os vistos e os códigos de `OmitirTipos`. Ordem:
+
+1. a lista padrão, em ordem alfabética;
+2. os vistos fora da lista padrão, por `vezes` decrescente e depois alfabética;
+3. os de `OmitirTipos` que não estão em nenhuma das duas, com a marca "ainda não visto", em ordem alfabética.
+
+**Quando a ordem é calculada.** Só quando a lista fica visível: ao montar e quando o painel ou o bloco Processamento passa de recolhido a aberto. Com a lista visível, nada reordena: nem ativar, nem salvar ou excluir da lista padrão (a etiqueta fica no lugar e só troca o ícone), nem o evento `tipos:catalogo`. O evento recebido com a lista visível só acrescenta os códigos novos no fim, na ordem alfabética entre eles; com a lista oculta, ele só marca que a próxima abertura recalcula (o que ela já faz). Assim uma etiqueta nunca sai de baixo do ponteiro nem do foco. A única exceção é a etiqueta excluída que nunca apareceu e está inativa: ela some na hora, como o dono pediu, e o foco vai para a etiqueta seguinte (ou a anterior, ou o campo "Outro código", se era a única).
 
 ## 5. Interface e bindings
 
@@ -75,9 +88,17 @@ Nenhum outro código entra sem fonte: os nomes dos testes (`SENT`, `PET`, `PROC`
 
 Arquivo novo `app_tipos.go`, fino, como `app_historico.go`:
 
-- `GetTiposConhecidos() []tipos.Tipo`, com `Tipo{Codigo string "codigo"; Fixo bool "fixo"; Vezes int "vezes"; VistoEm string "visto_em"}` (`vezes` 0 e `visto_em` vazio para fixo não visto). Devolve fixos + vistos já ordenados (seção 4). Nunca erro: sem arquivo, devolve só os fixos.
-- `Catalogo.Registrar(codigos []string) (novo bool)`: `novo` é true quando algum código não estava em fixos nem em vistos. O `App` (no gancho `AoVerTipos`) emite o evento depois que `Registrar` retorna, fora do mutex do catálogo: o mutex nunca segura uma chamada ao runtime do Wails.
-- Evento `tipos:catalogo`, emitido só quando `novo` é true. Contagem nova não emite. O primeiro registro de um código fixo também não emite: ele já estava na lista, e a única mudança é a posição, que vale a partir da próxima abertura (seção 4). O frontend chama `GetTiposConhecidos` de novo ao receber.
+- `GetTiposConhecidos() []tipos.Tipo`, com `Tipo{Codigo string "codigo"; Padrao bool "padrao"; Vezes int "vezes"; VistoEm string "visto_em"}` (`vezes` 0 e `visto_em` vazio para tipo da lista padrão nunca visto). Devolve lista padrão + vistos, já nas posições 1 e 2 da ordem (seção 4); a posição 3 o frontend junta com a config. Nunca erro: sem arquivo, devolve a semente.
+- `SalvarTipoPadrao(codigo string) error`: normaliza (`NormalizarCodigo`), confere `CodigoValido`, põe na lista padrão e grava na hora. Código já na lista: nil, sem gravar.
+- `ExcluirTipoPadrao(codigo string) error`: tira da lista padrão e grava na hora. Código fora da lista: nil, sem gravar. Não toca `OmitirTipos` nem os vistos.
+- Erros dos dois, em texto fixo pt-BR, constantes em `app_tipos.go`; o erro completo vai só ao `slog`:
+  - código inválido: "Código de tipo inválido.";
+  - lista padrão cheia (100): "A lista padrão já tem 100 tipos; exclua algum antes de salvar outro.";
+  - catálogo protegido (`versao` mais nova): "A lista padrão não pode ser alterada: o arquivo de tipos é de uma versão mais nova do eprocIA.";
+  - gravador ainda não aberto (`--apos-atualizar` antes do antigo sair) ou fechado pela troca de versão: "A lista padrão fica disponível depois que o eprocIA terminar de atualizar.";
+  - falha de escrita: "Não foi possível salvar a lista padrão." (a mudança em memória é desfeita).
+- `Catalogo.Registrar(codigos []string) (novo bool)`: `novo` é true quando algum código não estava na lista padrão nem nos vistos. O `App` (no gancho `AoVerTipos`) emite o evento depois que `Registrar` retorna, fora do mutex do catálogo: o mutex nunca segura uma chamada ao runtime do Wails.
+- Evento `tipos:catalogo`, emitido só quando `novo` é true. Contagem nova não emite. O primeiro registro de um código da lista padrão também não emite: ele já estava na tela, e só ganha `vezes`. Salvar e excluir não emitem: quem pediu foi a própria tela, que já atualizou o estado. O frontend chama `GetTiposConhecidos` de novo ao receber.
 
 A gravação da escolha continua por `SaveConfig` com `omitir_tipos`, sem binding novo: `OmitirTipos` segue sendo a única coisa que o pipeline lê. Depois do binding, `wails generate module`.
 
@@ -85,13 +106,17 @@ A gravação da escolha continua por `SaveConfig` com `omitir_tipos`, sem bindin
 
 No bloco Processamento, no lugar do campo atual:
 
-- `fieldset` com `legend` "Omitir documentos dos tipos" (ícone `EyeOff` e o `Salvo` como hoje) e a ajuda "O documento vira um aviso no texto e não é lido." ligada por `aria-describedby`.
-- Uma lista de chips em `flex-wrap`, cada um uma caixa de seleção nativa dentro do `label` (fica nativa para o leitor de tela; a aparência de chip é CSS): altura 22 px, `--fs-meta`, raio 4 px. Marcado: `EyeOff` 12 px, fundo `--accent-soft`, borda `--accent-line`, texto `--accent-text`. Desmarcado: borda `--border-strong`. O "ainda não visto" vai no nome acessível (`.sr-only`) e num traço tracejado da borda, não só na cor. O `title` mostra "Visto N vezes, último em DD/MM".
-- Marcar ou desmarcar salva na hora (`handleSave('omitir')`) e anuncia na região `role="status"` existente: "EXTR omitido" ou "EXTR volta a ser lido".
-- Campo "Outro código" (`type="text"`, `aria-label` "Outro código de tipo", placeholder "Outro código") com o botão "Adicionar" (`Plus` 12 px). Enter adiciona. O código adicionado vira um chip já marcado.
-- **Chips à vista:** os 8 primeiros da ordem (`CHIPS_A_VISTA = 8` em `src/lib/tipos.js`), mais os marcados que estão além deles. Os marcados não sobem de posição: aparecem depois dos 8, na ordem da lista, para o usuário ver tudo o que está omitido. O conjunto à vista é calculado junto da ordem (ao abrir) e não ao marcar: desmarcar um chip além dos 8 não o esconde até a próxima abertura. Um código acrescentado pelo campo "Outro código" entra no fim, marcado e à vista.
-- **Ver todos:** com chips ocultos, o botão "Ver todos (M)", M o número de ocultos, com `aria-expanded="false"` e `aria-controls` na lista. Aberto, a lista mostra todos na mesma ordem (os marcados voltam à sua posição), o botão vira "Ver menos" com `aria-expanded="true"` e o foco fica no botão. O estado é só da sessão do painel: cada abertura volta a "Ver todos". Sem ocultos, o botão não aparece. 8 cabe em duas linhas a 280 px com códigos de 4 a 6 letras; com códigos longos, ocupa mais linhas, o que é aceitável (o número é fixo para a lista não mudar com a largura).
-- Entrada de chip: `fade` em `--dur-fast`; nada com `prefers-reduced-motion`.
+- Um grupo (`div role="group"`, `aria-labelledby` no rótulo "Omitir documentos dos tipos", com o ícone `EyeOff` e o `Salvo` como hoje) e a ajuda "O documento vira um aviso no texto e não é lido." ligada por `aria-describedby`.
+- **Etiquetas**, em `flex-wrap`, uma por tipo. Cada etiqueta é uma moldura (`span`, sem papel) com dois botões nativos lado a lado:
+  - **Ativar/desativar:** `<button type="button" aria-pressed="true|false">` com o código visível. Ativa quer dizer omitido; cada clique grava em `OmitirTipos` como antes (`handleSave('omitir')`). Nome acessível `aria-label="Omitir EXTR"`, fixo nos dois estados (o estado vem do `aria-pressed`; o texto visível "EXTR" está contido no nome, WCAG 2.5.3). "Ainda não visto" e "Visto N vezes, último em DD/MM" vão num `.sr-only` ligado por `aria-describedby`; o mesmo texto no `title`. Substitui a caixa de seleção da versão anterior desta spec.
+  - **Ícone da lista padrão**, do `lucide-svelte`, o pacote que o frontend já usa (`ProcessList.svelte:3-12`): `BookmarkPlus` nas etiquetas fora da lista padrão (vistos e digitados), `aria-label="Salvar EXTR na lista padrão"`, que chama `SalvarTipoPadrao`; `BookmarkX` nas da lista padrão, `aria-label="Excluir EXTR da lista padrão"`, que chama `ExcluirTipoPadrao`. O `title` repete o nome. Ícone de 12 px num alvo de 24x24 px, o mesmo alvo do botão de monitoramento do rodapé (`DESIGN.md` 5.4) e o mínimo da WCAG 2.5.8. Depois do clique o botão continua no mesmo lugar e com o foco; só troca ícone e nome.
+- **Aparência:** etiqueta de 24 px de altura (a do alvo do ícone), `--fs-meta`, raio 4 px, borda `1px`. Ativa: `EyeOff` 12 px antes do código, fundo `--accent-soft`, borda `--accent-line`, texto `--accent-text` em 600. Inativa: borda `--border-strong`, texto `--text-primary`. Divisória `1px` `--border` entre o código e o ícone. Da lista padrão: o ícone `BookmarkX` já diz; não há outra cor. "Ainda não visto": borda tracejada, além do texto acessível (não só cor).
+- **Confirmação:** ativar ou desativar faz o `Salvo` do rótulo, como hoje, e anuncia na região `role="status"` existente: "EXTR omitido" ou "EXTR volta a ser lido". Salvar ou excluir da lista padrão usa o mesmo `Salvo` (campo `padrao`, com o rótulo "Lista padrão" em `textos.js` para o anúncio) só depois que o binding volta sem erro, e anuncia "EXTR salvo na lista padrão" ou "EXTR excluído da lista padrão". Erro: o estado da etiqueta volta ao anterior e a mensagem fixa vai ao aviso do pé do painel. Textos em `textos.js`.
+- **Teclado:** Tab passa pelo botão do código e pelo ícone de cada etiqueta, depois pelo "Ver todos", pelo campo e pelo "Adicionar". Enter e Espaço acionam (nativo do botão). Anel de foco `2px` `--focus-ring`; dentro da etiqueta, afastado para dentro (`outline-offset: -2px`), como os botões da linha da fila. São dois pontos de Tab por etiqueta; com 8 à vista, 16. Navegação por setas (tabindex móvel) fica fora desta versão: é mais código e foco para testar, e o bloco é recolhível.
+- Campo "Outro código" (`type="text"`, `aria-label` "Outro código de tipo", placeholder "Outro código") com o botão "Adicionar" (`Plus` 12 px). Enter adiciona. O código adicionado vira uma etiqueta já ativa, fora da lista padrão (com `BookmarkPlus`): digitar decide omitir, e salvar na lista é outro clique.
+- **Etiquetas à vista:** as 8 primeiras da ordem (`ETIQUETAS_A_VISTA = 8` em `src/lib/tipos.js`), mais as ativas que estão além delas. As ativas não sobem de posição: aparecem depois das 8, na ordem da lista, para o usuário ver tudo o que está omitido. O conjunto à vista é calculado junto da ordem (ao abrir) e não ao ativar: desativar uma etiqueta além das 8 não a esconde até a próxima abertura. Um código acrescentado pelo campo "Outro código" entra no fim, ativo e à vista.
+- **Ver todos:** com etiquetas ocultas, o botão "Ver todos (M)", M o número de ocultas, com `aria-expanded="false"` e `aria-controls` no grupo. Aberto, o grupo mostra todas na mesma ordem (as ativas voltam à sua posição), o botão vira "Ver menos" com `aria-expanded="true"` e o foco fica no botão. O estado é só da sessão do painel: cada abertura volta a "Ver todos". Sem ocultas, o botão não aparece. Com códigos de 4 a 6 letras, uma etiqueta mede uns 80 px (código, divisória e alvo de 24 px); cabem 3 por linha a 280 px e 8 ocupam 3 linhas. Códigos longos ocupam mais; o número é fixo para a lista não mudar com a largura.
+- Entrada de etiqueta: `fade` em `--dur-fast`; nada com `prefers-reduced-motion`.
 
 ### 5.3 Código digitado
 
@@ -103,13 +128,13 @@ A regra acompanha o que o pipeline consegue omitir: todo código que `tipoDocume
 - **Corte dos dígitos:** quando a normalização muda o que foi digitado, a ajuda do campo mostra "Os números no fim do código são ignorados: EXTR2 vale como EXTR." (com os códigos do caso), texto em `src/lib/textos.js` (`textoCodigoCortado(digitado, codigo)`).
 - **Inválido** (vazio depois de normalizar, como "123" ou "-", ou acima de 255): recusado, não salva. O campo ganha `aria-invalid="true"` e a ajuda dele diz o motivo ("Digite ao menos uma letra do código"), também em `textos.js`.
 - **Válido e fora do catálogo:** aceito e salvo, com a ajuda "Ainda não apareceu em nenhum processo; será omitido quando aparecer.". Justificativa: o dono pediu o campo livre justamente "para um tipo que ainda não apareceu"; recusar o tiraria de uso, e salvar calado repetiria o problema do F-AC-13 (o usuário não saberia que o código nunca casou).
-- **Config antiga que nunca casa** ("EXTR;COMP", "EXTR2", que `tipoDocumento` nunca produz porque corta os dígitos): `config.NormalizarTipos` não muda na carga, para não perder a escolha. "EXTR;COMP" passa em `CodigoValido` e aparece como chip "ainda não visto", o que é verdade. "EXTR2" aparece marcado com a frase do corte dos dígitos e o usuário o troca. Não há migração.
+- **Config antiga que nunca casa** ("EXTR;COMP", "EXTR2", que `tipoDocumento` nunca produz porque corta os dígitos): `config.NormalizarTipos` não muda na carga, para não perder a escolha. "EXTR;COMP" passa em `CodigoValido` e aparece como etiqueta ativa "ainda não visto", o que é verdade. "EXTR2" aparece ativa com a frase do corte dos dígitos e o usuário o troca. Não há migração.
 
 ### 5.4 Acessibilidade e 800x600
 
-- Teclado: Tab passa pelos chips (caixas nativas, Espaço marca), pelo "Ver todos", pelo campo e pelo botão. Anel de foco `2px` `--focus-ring` afastado `2px`.
-- Contraste conferido por `frontend/contraste.test.mjs` para os pares novos do chip, nos dois temas.
-- Em 800x600 o painel tem 280 px (`DESIGN.md` 5.3). Um chip de 4 a 6 letras em `--fs-meta` mede uns 50 px; cabem 4 por linha, 8 em duas linhas. O painel já rola na altura mínima; o "Ver todos" evita que o bloco Processamento cresça sem fim. A captura de 800x600 entra no gate visual, antes e depois.
+- Papel, nome, estado e teclado das etiquetas: seção 5.2. Todo controle é botão nativo; não há ARIA manual além de `aria-pressed`, `aria-expanded`, `aria-describedby` e `aria-invalid`.
+- Contraste conferido por `frontend/contraste.test.mjs` para os pares novos da etiqueta (ativa, inativa, ícone sobre os dois fundos, divisória), nos dois temas.
+- Em 800x600 o painel tem 280 px (`DESIGN.md` 5.3). Com 3 etiquetas por linha, as 8 à vista ocupam 3 linhas de 24 px com 4 px de intervalo, uns 80 px. O painel já rola na altura mínima; o "Ver todos" evita que o bloco Processamento cresça sem fim. A captura de 800x600 entra no gate visual, antes e depois.
 
 ## 6. O que não muda
 
@@ -123,20 +148,20 @@ A regra acompanha o que o pipeline consegue omitir: todo código que `tipoDocume
 
 Go:
 
-- `internal/tipos`: carga sem arquivo, com arquivo válido, corrompido (renomeado, começa vazio), `versao` 2 (protegido, não grava), código que não passa em `CodigoRegistravel` descartado; `Registrar` devolve `novo` só para código fora de fixos e vistos (fixo e contagem nova: false), soma `vezes` e atualiza `visto_em` (relógio injetado); corte a 300 pelo mais antigo; ordem de `Listar` (vistos, fixos, alfabética); debounce e `Fechar`; temporário apagado quando o rename falha (`renomear` trocável, como no histórico); `-race` com `Registrar` e `Listar` concorrentes.
+- `internal/tipos`: carga sem arquivo (semente), com arquivo válido, com `padrao: []` (semente não volta), sem o campo `padrao` (semente), corrompido (renomeado, semente e sem vistos), `versao` 2 (protegido, não grava), visto que não passa em `CodigoRegistravel` e código da lista padrão que não passa em `CodigoValido` descartados; `Registrar` devolve `novo` só para código fora da lista padrão e dos vistos (código da lista padrão e contagem nova: false), soma `vezes` e atualiza `visto_em` (relógio injetado); corte a 300 pelo mais antigo, sem tocar a lista padrão; ordem de `Listar` (lista padrão alfabética, depois vistos por `vezes`); salvar e excluir da lista padrão gravam na hora, repetir é nil sem gravar, cheio (100) recusa, falha de escrita desfaz em memória; excluir mantém o visto; debounce e `Fechar`; temporário apagado quando o rename falha (`renomear` trocável, como no histórico); `-race` com `Registrar` e `Listar` concorrentes.
 - `internal/etl`: o gancho recebe os códigos de um ZIP fictício sem repetição, sem PDF avulso, sem nome fora do padrão "Evento N - ", com os omitidos incluídos.
-- `app_tipos_test.go`: `GetTiposConhecidos` com `pastaDados` em `t.TempDir()`; o evento só sai com código novo.
+- `app_tipos_test.go`: `GetTiposConhecidos` com `pastaDados` em `t.TempDir()`; o evento só sai com código novo, e não sai em salvar nem excluir; `SalvarTipoPadrao` e `ExcluirTipoPadrao` devolvem cada erro fixo da seção 5.1 (inválido, cheio, protegido, antes de o gravador abrir no `--apos-atualizar`, depois do `Fechar` da troca, escrita) e nenhum deles contém caminho; `ExcluirTipoPadrao` não muda `OmitirTipos`.
 - `NormalizarCodigo`, `CodigoValido` e `CodigoRegistravel`: tabela comum com o JS (seção 5.3); o filtro de espaço e de 32 caracteres no registro tem teste que falha sem ele.
 
-Frontend (`frontend/*.test.mjs`): `src/lib/tipos.js` (junção, ordem, validação, motivo do erro); convenções no `Settings.svelte` por regex (`fieldset`/`legend`, `aria-describedby`, `aria-invalid`, `aria-expanded` no "Ver todos", textos em `textos.js`); contraste dos pares novos. Os testes atuais que citam `id="omitir-tipos"` (`densidade.test.mjs:140`, `icones.test.mjs:116`, `painel.test.mjs:183`) acompanham a troca. `limpeza-niveis.test.mjs:41` é afetado pelo handler, não pelo id: ele exige `omitirCarregado = false` depois de `aoFalharSalvar()`, isto é, que o campo releia a config gravada quando o salvamento falha. Com os chips, a mesma garantia passa a ser "os chips voltam à config gravada", e o teste muda de regex junto.
+Frontend (`frontend/*.test.mjs`): `src/lib/tipos.js` (junção, ordem com a lista padrão primeiro, etiquetas à vista com as ativas além das 8, excluir que some só quando nunca visto e inativo, para onde vai o foco, validação, motivo do erro); convenções no `Settings.svelte` por regex (`role="group"` com `aria-labelledby`, `aria-pressed` no botão do código, `aria-label` "Omitir X", "Salvar X na lista padrão" e "Excluir X da lista padrão", ícones `BookmarkPlus`/`BookmarkX` em `icones.test.mjs`, `aria-describedby`, `aria-invalid`, `aria-expanded` no "Ver todos", textos em `textos.js`); alvo de 24 px no CSS do ícone; contraste dos pares novos. Os testes atuais que citam `id="omitir-tipos"` (`densidade.test.mjs:140`, `icones.test.mjs:116`, `painel.test.mjs:183`) acompanham a troca. `limpeza-niveis.test.mjs:41` é afetado pelo handler, não pelo id: ele exige `omitirCarregado = false` depois de `aoFalharSalvar()`, isto é, que o campo releia a config gravada quando o salvamento falha. Com as etiquetas, a mesma garantia passa a ser "as etiquetas voltam à config gravada", e o teste muda de regex junto.
 
-Gates: `pwsh scripts/build/gate.ps1`, `svelte-check`, `npm run build`, o glob `frontend/*.test.mjs` e capturas antes/depois (skill `eprocia-visual`) em 800x600 e 1024x768, claro e escuro. Cada guarda nova (filtro de avulso, de prefixo, de código inválido, proteção da `versao`) com um teste que falha quando ela é removida.
+Gates: `pwsh scripts/build/gate.ps1`, `svelte-check`, `npm run build`, o glob `frontend/*.test.mjs` e capturas antes/depois (skill `eprocia-visual`) em 800x600 e 1024x768, claro e escuro. Cada guarda nova (filtro de avulso, de prefixo, de código inválido, proteção da `versao`, semente que não volta depois de excluída, limite da lista padrão, desfazer na falha de escrita) com um teste que falha quando ela é removida.
 
 ## 8. Perguntas ao dono
 
-- **p1. Lista fixa.** O repositório só cita `INIC`, `EXTR`, `COMP` e `PRONT` como códigos do Eproc. (a) Ficar com esses quatro; (b) o dono passa a lista dos códigos comuns que ele vê; (c) lista fixa vazia, só os vistos. Recomendada: (b), com (a) até a lista chegar.
-- **p2. Descrição no chip.** (a) Só o código; (b) código e descrição curta ("EXTR: extrato") para os fixos, com o texto dado pelo dono; (c) descrição também para os vistos, digitada pelo usuário. Recomendada: (a) agora, (b) quando p1 trouxer as descrições.
-- **p3. Esquecer os vistos.** (a) Sem botão; (b) botão "Esquecer tipos vistos" no bloco, que apaga o `tipos.json`; (c) apagar junto com "Limpar tudo" da fila. Recomendada: (a): o arquivo só tem códigos, nenhum dado de processo.
+- **p1. Semente da lista padrão.** A semente só vale na primeira abertura; depois, o usuário monta a lista dele pelos ícones. O repositório só cita `INIC`, `EXTR`, `COMP` e `PRONT` como códigos do Eproc. (a) Semente com esses quatro; (b) o dono passa os códigos comuns que ele vê, para a semente; (c) semente vazia, a lista padrão nasce vazia. Recomendada: (a); (b) só se o dono quiser que um usuário novo já comece com mais.
+- **p2. Descrição na etiqueta.** (a) Só o código; (b) código e descrição curta ("EXTR: extrato") para os da semente, com o texto dado pelo dono; (c) descrição também para os outros, digitada pelo usuário. Recomendada: (a) agora, (b) se p1 trouxer as descrições.
+- **p3. Esquecer um tipo visto.** Com o ícone de excluir, a lista padrão já se desfaz; o que sobra são os vistos, que só têm códigos. (a) Não há como esquecer um visto; (b) excluir de uma etiqueta que não é da lista padrão também a esquece (terceiro ícone); (c) botão "Esquecer tipos vistos" no bloco. Recomendada: (a): o arquivo não tem dado de processo, e os vistos raros já ficam além das 8 etiquetas à vista.
 - **p4. Código digitado fora do catálogo.** (a) Aceitar e avisar (seção 5.3); (b) recusar; (c) aceitar calado. Recomendada: (a). Seguida nesta spec, a confirmar.
 
 ## 9. Já feito
