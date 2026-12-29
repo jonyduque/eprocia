@@ -55,7 +55,8 @@ function conferirVisao(v, rotulo) {
   }
 }
 
-// Só códigos fictícios: letras A-Z e espaço, os da semente e o longo.
+// Só códigos fictícios: letras A-Z e espaço, os da semente e o longo. Exceção:
+// dígitos no fim são aceitos, pelo EXTR2 (código só da config, ainda não visto).
 function conferirCodigoFicticio(c, rotulo) {
   assert.ok(SEMENTE_GO.includes(c) || c === LONGO || /^[A-Z ]+\d*$/.test(c), `${rotulo}: código fora do padrão fictício: ${c}`);
 }
