@@ -1,6 +1,6 @@
 # Catálogo de tipos para omitir (F-AC-13)
 
-Data: 2026-12-28. Base lida: `origin/main` d9612bc. Ajustada no mesmo dia depois da revisão sem contexto (abertura e troca de versão, validação alinhada a `tipoDocumento`, ordem e etiquetas à vista) e, em seguida, com o pedido do dono de etiquetas e lista padrão editável. Achado de origem: F-AC-13 em `docs/revisao/2026-11-10-relatorio.md:3007`. O placeholder do campo atual já foi trocado num commit à parte (seção 9).
+Data: 2026-12-28. Base lida: `origin/main` d9612bc. Ajustada no mesmo dia depois da revisão sem contexto (abertura e troca de versão, validação alinhada a `tipoDocumento`, ordem e etiquetas à vista) e, em seguida, com o pedido do dono de etiquetas e lista padrão editável. Em 2026-12-29, com as decisões p1, p2, p4 e p5 do dono (seção 8; p3 pendente). Achado de origem: F-AC-13 em `docs/revisao/2026-11-10-relatorio.md:3007`. O placeholder do campo atual já foi trocado num commit à parte (seção 9).
 
 ## 1. Problema
 
@@ -38,7 +38,7 @@ Pacote folha novo, `internal/tipos` (só stdlib; não importa `etl`, `config` ne
 - **Nome:** `tipos.json`, na pasta de dados (`App.pastaDados`, `%AppData%\eprocIA`, `app.go:84-85`). Sem pasta de dados, o catálogo fica só em memória.
 - **Formato:**
   ```json
-  {"versao": 1, "padrao": ["COMP", "EXTR", "INIC", "PRONT"], "tipos": [{"codigo": "EXTR", "vezes": 12, "visto_em": "2026-12-28"}]}
+  {"versao": 1, "padrao": ["COMP", "INIC", "PET"], "tipos": [{"codigo": "COMP", "vezes": 12, "visto_em": "2026-12-28"}]}
   ```
 - **O que guarda, e só isso:** `padrao`, a lista padrão do usuário (seção 4); em `tipos`, os vistos: o código, `vezes`, quantas execuções de ZIP o tinham (ordena a lista, os mais frequentes primeiro), e `visto_em`, a data local da última vez, sem hora (decide quem sai quando o limite estoura). Um código pode estar nas duas listas. Nenhum nome de arquivo, processo ou parte.
 - **`padrao` ausente** (arquivo que não existe, ou que não tem o campo): a lista padrão é a semente, `tipos.Semente`. `padrao` presente, mesmo vazio (`[]`), vale como está: um código da semente que o usuário excluiu não volta.
@@ -57,16 +57,11 @@ Pacote folha novo, `internal/tipos` (só stdlib; não importa `etl`, `config` ne
 
 ## 4. A lista padrão
 
-A lista padrão é do usuário e fica no `tipos.json` (`padrao`). Ele a monta com os ícones das etiquetas (seção 5.2): põe nela um tipo visto ou digitado e tira dela qualquer tipo. Ela parte de uma semente, a constante `tipos.Semente`, usada só enquanto o arquivo não tem `padrao` (seção 3). A semente traz os códigos que a documentação do projeto já cita como códigos do Eproc:
+A lista padrão é do usuário e fica no `tipos.json` (`padrao`). Ele a monta com os ícones das etiquetas (seção 5.2): põe nela um tipo visto ou digitado e tira dela qualquer tipo. Ela parte de uma semente, a constante `tipos.Semente`, usada só enquanto o arquivo não tem `padrao` (seção 3). A semente vem dos processos reais (decisão do dono, p1: "a semente será a análise dos processos reais, listando os tipos mais comuns neles"). A sessão principal contou, com a mesma regra do registro automático (seção 2), os códigos de 11 ZIPs reais: 511 documentos e 54 códigos distintos. Entram na semente os que aparecem em 4 ou mais dos 11 ZIPs, 15 códigos:
 
-| Código | Fonte no repositório |
-|---|---|
-| `INIC` | `PRD.md:93` e `:103` (exemplo "Evento 1 - INIC1", petição inicial) |
-| `EXTR` | `docs/superpowers/specs/2026-11-08-higienizacao-design.md:135` |
-| `COMP` | mesma linha |
-| `PRONT` | mesma linha |
+`COMP`, `PET`, `DOCUMENTACAO`, `DESPADEC`, `ATOORD`, `PROC`, `RG`, `INIC`, `CONTR`, `DECL`, `END`, `REPLICA`, `CTPS`, `CONTES`, `EMENDAINIC`.
 
-Nenhum outro código entra sem fonte: os nomes dos testes (`SENT`, `PET`, `PROC`, `LAUDO`, `DESPADEC`, `OUT`...) são fictícios e não provam que o Eproc os usa. A semente é só o ponto de partida; o próprio dono monta a lista dele (p1). Descrições são a p2.
+A contagem guarda só códigos e números, sem nome de arquivo nem dado de processo, e fica fora do git, na pasta de orquestração da frente (`.orquestracao/catalogo/tipos-reais.txt`). `EXTR`, citado como exemplo em specs anteriores, não aparece nos dados reais e não entra. Os 15 passam em `CodigoRegistravel` (`DOCUMENTACAO` tem 12 letras, o limite). A semente é só o ponto de partida: o usuário monta a lista dele pelos ícones. A etiqueta mostra só o código, sem descrição (p2, opção a).
 
 **Excluir não é esquecer.** Tirar um tipo da lista padrão não apaga o que se sabe dele:
 
@@ -114,7 +109,7 @@ No bloco Processamento, no lugar do campo atual:
 - **Confirmação:** ativar ou desativar faz o `Salvo` do rótulo, como hoje, e anuncia na região `role="status"` existente: "EXTR omitido" ou "EXTR volta a ser lido". Salvar ou excluir da lista padrão usa o mesmo `Salvo` (campo `padrao`, com o rótulo "Lista padrão" em `textos.js` para o anúncio) só depois que o binding volta sem erro, e anuncia "EXTR salvo na lista padrão" ou "EXTR excluído da lista padrão". Erro: o estado da etiqueta volta ao anterior e a mensagem fixa vai ao aviso do pé do painel. Textos em `textos.js`.
 - **Teclado:** Tab passa pelo botão do código e pelo ícone de cada etiqueta, depois pelo "Ver todos", pelo campo e pelo "Adicionar". Enter e Espaço acionam (nativo do botão). Anel de foco `2px` `--focus-ring`; dentro da etiqueta, afastado para dentro (`outline-offset: -2px`), como os botões da linha da fila. São dois pontos de Tab por etiqueta; com 8 à vista, 16. Navegação por setas (tabindex móvel) fica fora desta versão: é mais código e foco para testar, e o bloco é recolhível.
 - Campo "Outro código" (`type="text"`, `aria-label` "Outro código de tipo", placeholder "Outro código") com o botão "Adicionar" (`Plus` 12 px). Enter adiciona. O código adicionado vira uma etiqueta já ativa, fora da lista padrão (com `BookmarkPlus`): digitar decide omitir, e salvar na lista é outro clique.
-- **Etiquetas à vista:** as 8 primeiras da ordem (`ETIQUETAS_A_VISTA = 8` em `src/lib/tipos.js`), mais as ativas que estão além delas. As ativas não sobem de posição: aparecem depois das 8, na ordem da lista, para o usuário ver tudo o que está omitido. O conjunto à vista é calculado junto da ordem (ao abrir) e não ao ativar: desativar uma etiqueta além das 8 não a esconde até a próxima abertura. Um código acrescentado pelo campo "Outro código" entra no fim, ativo e à vista. Um código acrescentado pelo evento `tipos:catalogo` com a lista visível também entra no fim e fica à vista até a próxima abertura, mesmo além das 8, para não aparecer e sumir. O número 8 e o "Ver todos" são a p5.
+- **Etiquetas à vista:** as 8 primeiras da ordem (`ETIQUETAS_A_VISTA = 8` em `src/lib/tipos.js`), mais as ativas que estão além delas. As ativas não sobem de posição: aparecem depois das 8, na ordem da lista, para o usuário ver tudo o que está omitido. O conjunto à vista é calculado junto da ordem (ao abrir) e não ao ativar: desativar uma etiqueta além das 8 não a esconde até a próxima abertura. Um código acrescentado pelo campo "Outro código" entra no fim, ativo e à vista. Um código acrescentado pelo evento `tipos:catalogo` com a lista visível também entra no fim e fica à vista até a próxima abertura, mesmo além das 8, para não aparecer e sumir. O número 8 e o "Ver todos" foram decididos pelo dono (p5, opção a). Com a semente de 15, uma instalação nova já mostra "Ver todos (7)".
 - **Ver todos:** com etiquetas ocultas, o botão "Ver todos (M)", M o número de ocultas, com `aria-expanded="false"` e `aria-controls` no grupo. Aberto, o grupo mostra todas na mesma ordem (as ativas voltam à sua posição), o botão vira "Ver menos" com `aria-expanded="true"` e o foco fica no botão. O estado é só da sessão do painel: cada abertura volta a "Ver todos". Sem ocultas, o botão não aparece. Com códigos de 4 a 6 letras, uma etiqueta mede uns 80 px (código, divisória e alvo de 24 px); cabem 3 por linha a 280 px e 8 ocupam 3 linhas. Códigos longos ocupam mais; o número é fixo para a lista não mudar com a largura.
 - Entrada de etiqueta: `fade` em `--dur-fast`; nada com `prefers-reduced-motion`.
 
@@ -128,7 +123,7 @@ A regra acompanha o que o pipeline consegue omitir: todo código que `tipoDocume
 - Os dois lados usam uma tabela de casos comum aos testes Go e JS, que inclui acento (`PETIÇÃO`), hífen, espaço interno, uma letra só, dígito no fim e 255/256 caracteres. Onde `strings.ToUpper` e `toUpperCase` divergem (por exemplo `ß`, que o JS expande para `SS`), vale o Go, que é quem casa com `tipoDocumento`. Por isso o frontend só corta dígitos e pontuação do fim e tira os espaços das pontas, sem mudar a caixa, e manda o resultado no `SaveConfig`; o `config.NormalizarTipos` põe em maiúsculas. A etiqueta mostra o código gravado (`omitir_tipos` como o Go o devolveu em `GetConfig`, ou o `codigo` de `GetTiposConhecidos`), não o texto digitado. Para juntar as três fontes sem repetir e para saber se um código já está na tela, a comparação usa `toUpperCase` dos dois lados; a tabela documenta os casos raros em que isso difere do Go.
 - **Corte do fim:** a normalização repete a ordem de `tipoDocumento` (`formatter.go:58-59`): primeiro corta os dígitos do fim, depois os ` -_.` que sobram à direita. Por isso um código pode terminar em dígito: "Evento 1 - EXTR2-.pdf" dá `EXTR2` (o hífen impede o corte dos dígitos, e depois sai). Digitar "EXTR2" grava `EXTR`; digitar "EXTR2-" grava `EXTR2`. Só quando dígitos do fim foram de fato cortados ("EXTR2" vira `EXTR`; não quando a mudança foi só de caixa, de espaços nas pontas ou de ` -_.` no fim, como "extr-" para `EXTR`), a frase "Os números no fim do código são ignorados: EXTR2 vale como EXTR." (com os códigos do caso; `textoCodigoCortado(digitado, codigo)` em `src/lib/textos.js`) aparece na ajuda do campo "Outro código", ligada a ele por `aria-describedby`, e é anunciada na região `role="status"` junto de "EXTR omitido". Ela some ao digitar de novo.
 - **Inválido** (vazio depois de normalizar, como "123" ou "-", ou acima de 255): recusado, não salva. O campo ganha `aria-invalid="true"` e a ajuda dele diz o motivo ("Digite ao menos uma letra do código"), também em `textos.js`.
-- **Válido e fora do catálogo:** aceito e salvo, com a ajuda "Ainda não apareceu em nenhum processo; será omitido quando aparecer.". Justificativa: o dono pediu o campo livre justamente "para um tipo que ainda não apareceu"; recusar o tiraria de uso, e salvar calado repetiria o problema do F-AC-13 (o usuário não saberia que o código nunca casou).
+- **Válido e fora do catálogo:** aceito e salvo, sem aviso (decisão do dono, p4: "só aceitar"). A etiqueta nova entra ativa e com a marca "ainda não visto" (seção 5.2), que é estado, não aviso. A frase do corte dos dígitos continua: ela diz o que foi gravado, não que o código é desconhecido.
 - **Config antiga com código raro** ("EXTR;COMP", ou "EXTR2", que só casa com um nome como "EXTR2-.pdf"): `config.NormalizarTipos` não muda na carga, para não perder a escolha. Os dois passam em `CodigoValido` e aparecem como etiqueta ativa "ainda não visto", com o código gravado, o que é verdade. Não há frase de corte para eles, que não foram digitados nesta sessão. Não há migração.
 
 ### 5.4 Acessibilidade e 800x600
@@ -158,13 +153,13 @@ Frontend (`frontend/*.test.mjs`): `src/lib/tipos.js` (junção, ordem com a list
 
 Gates: `pwsh scripts/build/gate.ps1`, `svelte-check`, `npm run build`, o glob `frontend/*.test.mjs` e capturas antes/depois (skill `eprocia-visual`) em 800x600 e 1024x768, claro e escuro. Cada guarda nova (filtro de avulso, de prefixo, de código inválido, proteção da `versao`, semente que não volta depois de excluída, limite da lista padrão, desfazer na falha de escrita) com um teste que falha quando ela é removida.
 
-## 8. Perguntas ao dono
+## 8. Decisões e pendências do dono
 
-- **p1. Semente da lista padrão.** A semente só vale na primeira abertura; depois, o usuário monta a lista dele pelos ícones. O repositório só cita `INIC`, `EXTR`, `COMP` e `PRONT` como códigos do Eproc. (a) Semente com esses quatro; (b) o dono passa os códigos comuns que ele vê, para a semente; (c) semente vazia, a lista padrão nasce vazia. Recomendada: (a); (b) só se o dono quiser que um usuário novo já comece com mais.
-- **p2. Descrição na etiqueta.** (a) Só o código; (b) código e descrição curta ("EXTR: extrato") para os da semente, com o texto dado pelo dono; (c) descrição também para os outros, digitada pelo usuário. Recomendada: (a) agora, (b) se p1 trouxer as descrições.
-- **p3. Esquecer um tipo visto.** Com o ícone de excluir, a lista padrão já se desfaz; o que sobra são os vistos, que só têm códigos. (a) Não há como esquecer um visto; (b) excluir de uma etiqueta que não é da lista padrão também a esquece (terceiro ícone); (c) botão "Esquecer tipos vistos" no bloco. Recomendada: (a): o arquivo não tem dado de processo, e os vistos raros já ficam além das 8 etiquetas à vista.
-- **p4. Código digitado fora do catálogo.** (a) Aceitar e avisar (seção 5.3); (b) recusar; (c) aceitar calado. Recomendada: (a). Seguida nesta spec, a confirmar.
-- **p5. Quantas etiquetas à vista.** (a) 8 à vista, mais as ativas, com "Ver todos" (seção 5.2); (b) todas à vista sempre, sem "Ver todos". Recomendada: (a): com muitos vistos, (b) empurra Sistema e Atualizações para longe e alonga o Tab. Seguida nesta spec, a confirmar.
+- **p1. Semente da lista padrão.** Decidida em 2026-12-29: "a semente será a análise dos processos reais, listando os tipos mais comuns neles", com corte de 4 ou mais dos 11 ZIPs (seção 4).
+- **p2. Descrição na etiqueta.** Decidida em 2026-12-29: opção (a), só o código.
+- **p3. Esquecer um tipo visto. Pendente.** Com o ícone de excluir, a lista padrão já se desfaz; o que sobra são os vistos. (a) Não há como esquecer um visto; (b) excluir de uma etiqueta que não é da lista padrão também a esquece (terceiro ícone); (c) botão "Esquecer tipos vistos" no bloco. Recomendada: (a): não há como; o arquivo só guarda códigos. A spec segue (a) até a decisão.
+- **p4. Código digitado fora do catálogo.** Decidida em 2026-12-29: "só aceitar" (aceitar calado, sem aviso; seção 5.3).
+- **p5. Quantas etiquetas à vista.** Decidida em 2026-12-29: opção (a), 8 à vista, mais as ativas, com "Ver todos" (seção 5.2).
 
 ## 9. Já feito
 
