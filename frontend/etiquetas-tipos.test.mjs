@@ -279,3 +279,95 @@ test('textos vêm de textos.js: nenhum literal entre > e < no markup', () => {
   const soltos = [...m.matchAll(/>([^<>]*)</g)].map((x) => x[1].trim()).filter(Boolean);
   assert.deepEqual(soltos, []);
 });
+
+// --- Task 10: aparência, código longo, foco e entrada (spec 5.2) -------------
+
+// Ajudantes copiados de densidade.test.mjs.
+function estilo(texto) {
+  const i = texto.indexOf('<style>');
+  return texto.slice(i, texto.indexOf('</style>', i));
+}
+
+function regra(texto, seletor) {
+  const esc = seletor.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const m = texto.match(new RegExp(`(?:^|[\\s}])${esc}\\s*\\{([^}]*)\\}`));
+  assert.ok(m, `${seletor} ausente`);
+  return m[1];
+}
+
+const px = (bloco, prop) => {
+  const m = bloco.match(new RegExp(`(?:^|[\\s;])${prop}:\\s*([^;]+);`));
+  return m ? m[1].trim() : null;
+};
+
+test('aparência da etiqueta: 24 px, até 256 px, raio 4, borda forte, --fs-meta', () => {
+  const r = regra(estilo(etiquetas), '.etiqueta');
+  assert.equal(px(r, 'height'), '24px');
+  assert.equal(px(r, 'max-width'), '256px');
+  assert.equal(px(r, 'border-radius'), '4px');
+  assert.equal(px(r, 'border'), '1px solid var(--border-strong)');
+  assert.equal(px(r, 'font-size'), 'var(--fs-meta)');
+  assert.equal(px(r, 'color'), 'var(--text-primary)');
+});
+
+test('etiqueta ativa: fundo, borda e texto de destaque em 600', () => {
+  const r = regra(estilo(etiquetas), '.etiqueta.ativa');
+  assert.equal(px(r, 'background-color'), 'var(--accent-soft)');
+  assert.equal(px(r, 'border-color'), 'var(--accent-line)');
+  assert.equal(px(r, 'color'), 'var(--accent-text)');
+  assert.equal(px(r, 'font-weight'), '600');
+});
+
+test('"ainda não visto" com borda tracejada, além do texto acessível', () => {
+  assert.equal(px(regra(estilo(etiquetas), '.etiqueta.nao-visto'), 'border-style'), 'dashed');
+});
+
+test('código longo: só o desenho é cortado; aria-label e title levam o código inteiro', () => {
+  const s = estilo(etiquetas);
+  const t = regra(s, '.codigo-texto');
+  assert.equal(px(t, 'min-width'), '0');
+  assert.equal(px(t, 'overflow'), 'hidden');
+  assert.equal(px(t, 'white-space'), 'nowrap');
+  assert.equal(px(t, 'text-overflow'), 'ellipsis');
+  // O botão do código também encolhe; os ícones nunca.
+  assert.equal(px(regra(s, '.etiqueta-codigo'), 'min-width'), '0');
+  const m = marcacao(etiquetas);
+  for (const marca of ['data-papel="codigo"', 'data-papel="salvar"', 'data-papel="excluir"']) {
+    for (const x of m.matchAll(new RegExp(marca, 'g'))) {
+      const b = tag(m.slice(m.lastIndexOf('<button', x.index)), marca);
+      assert.match(b, /aria-label=\{rotulo\w+\(et\.codigo\)|aria-label=\{et\.padrao \? rotuloExcluirPadrao\(et\.codigo\) : rotuloEsquecer\(et\.codigo\)\}/, marca);
+      assert.match(b, /title=\{/, marca);
+      assert.doesNotMatch(b, /slice|substring|substr\b|truncar|abreviar/, marca);
+    }
+  }
+  assert.doesNotMatch(m, /et\.codigo\.(slice|substring|substr)\b/);
+  assert.doesNotMatch(script(etiquetas), /truncar|abreviar/);
+});
+
+test('ícone num alvo de 24x24 px que não encolhe, com divisória --border depois do código', () => {
+  const s = estilo(etiquetas);
+  const r = regra(s, '.etiqueta-icone');
+  assert.equal(px(r, 'width'), '24px');
+  assert.equal(px(r, 'height'), '24px');
+  assert.equal(px(r, 'flex'), 'none');
+  // Toda etiqueta tem ao menos o excluir: a borda à direita do código fica
+  // sempre entre ele e o primeiro ícone, e só ali (uma divisória só).
+  assert.equal(px(regra(s, '.etiqueta-codigo'), 'border-right'), '1px solid var(--border)');
+  assert.equal(px(r, 'border-left'), null);
+});
+
+test('foco: anel global de --focus-ring, afastado para dentro na etiqueta', () => {
+  const r = regra(estilo(etiquetas), '.etiqueta button:focus-visible');
+  assert.equal(px(r, 'outline-offset'), '-2px');
+  // O outline vem da regra global (style.css), não de uma cor própria.
+  assert.equal(px(r, 'outline'), null);
+  assert.equal(px(r, 'outline-color'), null);
+});
+
+test('entrada da etiqueta com fade em --dur-fast, zerado com movimento reduzido', () => {
+  const sc = script(etiquetas);
+  assert.match(sc, /import \{ fade \} from 'svelte\/transition';/);
+  assert.match(sc, /import \{[^}]*\bDUR_FAST\b[^}]*\bduracaoMovimento\b[^}]*\} from '\.\.\/lib\/aviso\.js';|import \{[^}]*\bduracaoMovimento\b[^}]*\bDUR_FAST\b[^}]*\} from '\.\.\/lib\/aviso\.js';/);
+  const moldura = tag(marcacao(etiquetas), 'class="etiqueta"');
+  assert.match(moldura, /in:fade=\{\{ duration: duracaoMovimento\(DUR_FAST\) \}\}/);
+});

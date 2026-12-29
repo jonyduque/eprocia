@@ -9,6 +9,8 @@
   import Plus from 'lucide-svelte/icons/plus';
   import X from 'lucide-svelte/icons/x';
   import { onDestroy, onMount, tick } from 'svelte';
+  import { fade } from 'svelte/transition';
+  import { DUR_FAST, duracaoMovimento } from '../lib/aviso.js';
   import {
     aVista,
     acrescentarNovos,
@@ -228,7 +230,7 @@
   bind:this={grupoEl}
 >
   {#each mostradas as et, i (et.codigo.toUpperCase())}
-    <span class="etiqueta" class:ativa={ehAtivo(et.codigo, config.omitir_tipos)} class:nao-visto={descricaoEtiqueta(et) === TIPOS.aindaNaoVisto}>
+    <span class="etiqueta" class:ativa={ehAtivo(et.codigo, config.omitir_tipos)} class:nao-visto={descricaoEtiqueta(et) === TIPOS.aindaNaoVisto} in:fade={{ duration: duracaoMovimento(DUR_FAST) }}>
       <button
         type="button"
         class="etiqueta-codigo"
@@ -347,21 +349,84 @@
     gap: 4px;
   }
 
+  /* Moldura sem fundo próprio: inativa fica sobre o --surface do painel. Com
+     box-sizing border-box, os 24 px incluem a borda; os ícones (24x24) passam
+     por cima dela com margem -1px, e o alvo continua com 24 px. */
   .etiqueta {
     display: inline-flex;
     align-items: center;
+    height: 24px;
+    max-width: 256px;
+    border: 1px solid var(--border-strong);
+    border-radius: 4px;
+    font-size: var(--fs-meta);
+    color: var(--text-primary);
+  }
+
+  .etiqueta.ativa {
+    background-color: var(--accent-soft);
+    border-color: var(--accent-line);
+    color: var(--accent-text);
+    font-weight: 600;
+  }
+
+  .etiqueta.nao-visto {
+    border-style: dashed;
   }
 
   .etiqueta button {
     display: inline-flex;
     align-items: center;
+    justify-content: center;
     gap: 4px;
-    font-family: inherit;
+    padding: 0;
+    border: none;
+    background: none;
+    font: inherit;
+    color: inherit;
     cursor: pointer;
   }
 
   .etiqueta button[aria-disabled="true"] {
     cursor: default;
+  }
+
+  /* Dentro da moldura, o anel (o global de --focus-ring) fica para dentro. */
+  .etiqueta button:focus-visible {
+    outline-offset: -2px;
+  }
+
+  /* Toda etiqueta tem ao menos o excluir: a borda à direita do código é a
+     divisória entre ele e o primeiro ícone. */
+  .etiqueta .etiqueta-codigo {
+    flex: 0 1 auto;
+    min-width: 0;
+    height: 100%;
+    padding: 0 6px;
+    border-right: 1px solid var(--border);
+  }
+
+  .etiqueta-codigo :global(svg) {
+    flex: none;
+  }
+
+  .codigo-texto {
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+
+  .etiqueta .etiqueta-icone {
+    width: 24px;
+    height: 24px;
+    flex: none;
+    margin: -1px 0;
+    color: var(--text-secondary);
+  }
+
+  .etiqueta .etiqueta-icone:not([aria-disabled="true"]):hover {
+    color: var(--text-primary);
   }
 
   .help-text {

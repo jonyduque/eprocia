@@ -14,6 +14,7 @@ const settings = ler('src', 'components', 'Settings.svelte');
 const lista = ler('src', 'components', 'ProcessList.svelte');
 const avisoComp = ler('src', 'components', 'Aviso.svelte');
 const menuNivel = ler('src', 'components', 'MenuNivel.svelte');
+const etiquetas = ler('src', 'components', 'EtiquetasTipos.svelte');
 const css = ler('src', 'assets', 'css', 'style.css');
 
 function estilo(texto) {
@@ -192,6 +193,8 @@ const TEXTOS = [
   [atividadeComp, '.doc-erro', ['--bg-main']],
   [atividadeComp, '.doc-erro.aviso', ['--bg-main']],
   [app, '.pulse-indicator', ['--surface']],
+  // Etiqueta ativa: --accent-text sobre o --accent-soft do painel (.sidebar, --surface).
+  [etiquetas, '.etiqueta.ativa', ['--surface']],
 ];
 
 test('texto colorido de 11px passa de 4,5:1 nos dois temas, com hover e fundo tonal', () => {
@@ -221,6 +224,36 @@ test('selo verde da fila sobre fundo neutro, com contorno', () => {
   const r = regra(estilo(lista), '.meta-badge.success');
   assert.doesNotMatch(r, /background(-color)?:/);
   assert.match(r, /border:\s*1px solid currentColor/);
+});
+
+// --- Catálogo de tipos (F-AC-13, D10): etiquetas no painel (--surface) -------
+
+test('etiqueta inativa: --text-primary sobre --surface passa de 4,5:1', () => {
+  const s = estilo(etiquetas);
+  const r = regra(s, '.etiqueta');
+  // Sem fundo próprio: fica sobre o --surface do painel.
+  assert.doesNotMatch(r, /background/);
+  const frente = corTexto(r, '.etiqueta');
+  assert.equal(frente, '--text-primary');
+  for (const [tema, t] of TEMAS) exige(t, tema, frente, '--surface', 4.5);
+});
+
+test('ícone da etiqueta passa de 3:1 sobre --surface e sobre o --accent-soft da ativa', () => {
+  const s = estilo(etiquetas);
+  const frente = corTexto(regra(s, '.etiqueta-icone'), '.etiqueta-icone');
+  const tonal = regra(s, '.etiqueta.ativa').match(/background-color:\s*var\((--[\w-]+)\)/)?.[1];
+  assert.equal(tonal, '--accent-soft');
+  for (const [tema, t] of TEMAS) {
+    const fundos = [['--surface', hex(t, '--surface')], [tonal, sobre(t, tonal, '--surface')]];
+    for (const [nome, fundo] of fundos) {
+      const c = contraste(hex(t, frente), fundo);
+      assert.ok(c >= 3, `${tema}: ícone ${frente} sobre ${nome} = ${c.toFixed(2)}:1 (mínimo 3)`);
+    }
+  }
+});
+
+test('divisória da etiqueta usa --border (decorativa, D10)', () => {
+  assert.match(regra(estilo(etiquetas), '.etiqueta-codigo'), /border-right:\s*1px solid var\(--border\);/);
 });
 
 test('--warning-strong registrado no style.css e no DESIGN.md', () => {
