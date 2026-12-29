@@ -173,3 +173,63 @@ func TestJanelaVisivel_AcompanhaOcultarEAbrir(t *testing.T) {
 		t.Fatal("depois de Hide JanelaVisivel deu true")
 	}
 }
+
+// janelaTravada trava Visivel até soltar, como o Win32 espera a thread da
+// janela; conta os ocultar.
+type janelaTravada struct {
+	janelaFalsa
+	entrou chan struct{}
+	soltar chan struct{}
+}
+
+func (j *janelaTravada) Visivel() bool {
+	close(j.entrou)
+	<-j.soltar
+	return true
+}
+
+// O Hide do OnBeforeClose passou de saindo e está no Animador quando o Quit
+// chega: Quit não espera a chamada travada, e a janela não é ocultada
+// (runtime.WindowHide) depois do runtime.Quit.
+func TestHideQuit_QuitDuranteHideNaoOcultaDepois(t *testing.T) {
+	j := &janelaTravada{entrou: make(chan struct{}), soltar: make(chan struct{})}
+	app := NewApp()
+	app.animador.Store(janela.NovoAnimador(j))
+	fim := make(chan struct{})
+	go func() {
+		app.Hide()
+		close(fim)
+	}()
+	<-j.entrou
+	saiu := make(chan struct{})
+	go func() {
+		app.Quit()
+		close(saiu)
+	}()
+	select {
+	case <-saiu:
+	case <-time.After(2 * time.Second):
+		close(j.soltar)
+		t.Fatal("Quit ficou esperando o Hide em curso")
+	}
+	close(j.soltar)
+	select {
+	case <-fim:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Hide não terminou")
+	}
+	if n := j.vezes(); n != 0 {
+		t.Fatalf("ocultou %d vezes depois do Quit", n)
+	}
+}
+
+// Hide leu saindo antes do Quit e chega ao Animador depois dele: o Animador
+// encerrado não oculta nem anima.
+func TestHideQuit_AnimadorEncerradoPeloQuit(t *testing.T) {
+	app, j := appComJanela()
+	app.Quit()
+	app.animador.Load().Ocultar() // o resto do Hide, depois de ler saindo
+	if n := j.vezes(); n != 0 {
+		t.Fatalf("ocultou %d vezes depois do Quit", n)
+	}
+}

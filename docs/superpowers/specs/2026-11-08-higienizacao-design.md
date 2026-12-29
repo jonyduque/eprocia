@@ -125,6 +125,8 @@ Padrão, mais:
 
   Nota da implementação: o hífen do fim da linha é sempre mantido na junção ("trata-" + "se" vira "trata-se", "par-" + "te" vira "par-te"). Distinguir hífen de translineação de hífen da palavra errou em todas as tentativas, e um hífen a mais custa menos ao leitor do que uma palavra colada errada.
 
+Proposta não adotada (2026-12-28): tirar na Máxima a linha que é só um código de conferência (H11). Ganhou 0,074% e ficou abaixo do mínimo de 0,5%. Ver `2026-12-01-higienizacao-verificador-design.md` e o adendo de `docs/revisao/2026-11-26-precisao-higienizacao.md`.
+
 ## Parte 3: omitir tipos de documento (H10)
 
 - Opção no config, independente do nível, com backfill vazio.
