@@ -411,6 +411,24 @@ test('cantos de fora do código e do último ícone com raio de 3 px: anel e :ac
   assert.equal(px(regra(s, '.etiqueta-icone'), 'border-radius'), null, 'raio só no último ícone');
 });
 
+test('catálogo protegido: salvar, excluir da lista padrão e esquecer aparecem desativados; Remover e código normais', () => {
+  // Convenção do projeto para aria-disabled (ProcessList.svelte, ReprocessarItem.svelte):
+  // opacity 0.6, sem hover.
+  const m = marcacao(etiquetas);
+  const salvar = tag(m, 'data-papel="salvar"');
+  assert.match(salvar, /class:protegido=\{visao\.protegido\}/);
+  const excluir = [...m.matchAll(/data-papel="excluir"/g)].map((x) => tagEm(m, x.index));
+  assert.equal(excluir.length, 2);
+  const [remover, catalogo] = excluir;
+  assert.match(remover, /rotuloRemover/);
+  assert.doesNotMatch(remover, /protegido/, 'Remover segue normal');
+  assert.match(catalogo, /class:protegido=\{visao\.protegido\}/);
+  assert.doesNotMatch(tag(m, 'data-papel="codigo"'), /protegido/, 'código segue normal');
+  const s = estilo(etiquetas);
+  assert.equal(px(regra(s, '.etiqueta .etiqueta-icone.protegido'), 'opacity'), '0.6');
+  assert.match(s, /\.etiqueta-icone:not\(\[aria-disabled="true"\]\):hover/);
+});
+
 test('entrada da etiqueta com fade em --dur-fast, zerado com movimento reduzido', () => {
   const sc = script(etiquetas);
   assert.match(sc, /import \{ fade \} from 'svelte\/transition';/);

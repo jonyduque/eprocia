@@ -271,6 +271,7 @@
         <button
           type="button"
           class="etiqueta-icone"
+          class:protegido={visao.protegido}
           data-papel="salvar"
           data-codigo={et.codigo}
           aria-label={rotuloSalvarPadrao(et.codigo)}
@@ -299,6 +300,7 @@
         <button
           type="button"
           class="etiqueta-icone"
+          class:protegido={visao.protegido}
           data-papel="excluir"
           data-codigo={et.codigo}
           aria-label={et.padrao ? rotuloExcluirPadrao(et.codigo) : rotuloEsquecer(et.codigo)}
@@ -457,6 +459,13 @@
 
   .etiqueta .etiqueta-icone:not([aria-disabled="true"]):hover {
     color: var(--text-primary);
+  }
+
+  /* Catálogo protegido: os ícones que mexem no tipos.json parecem desativados,
+     como os outros aria-disabled do app (ProcessList, ReprocessarItem); o
+     hover já não vale com aria-disabled. Remover e o código seguem normais. */
+  .etiqueta .etiqueta-icone.protegido {
+    opacity: 0.6;
   }
 
   .help-text {
