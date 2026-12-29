@@ -1,0 +1,142 @@
+package tipos
+
+import (
+	"cmp"
+	"slices"
+	"sync"
+	"time"
+)
+
+// Tipo é uma linha da Visao: um código da lista padrão ou visto. Vezes 0 e
+// VistoEm vazio para um código da lista padrão que nunca apareceu.
+type Tipo struct {
+	Codigo  string `json:"codigo"`
+	Padrao  bool   `json:"padrao"`
+	Vezes   int    `json:"vezes"`
+	VistoEm string `json:"visto_em"`
+}
+
+// Visao é o que a tela recebe: a lista padrão em ordem alfabética e depois os
+// vistos fora dela, por vezes decrescente e alfabética. Protegido desliga as
+// operações que gravam.
+type Visao struct {
+	Tipos     []Tipo `json:"tipos"`
+	Protegido bool   `json:"protegido"`
+}
+
+// Opcoes do catálogo. Agora nil usa time.Now; Atraso zero usa 1 s.
+type Opcoes struct {
+	Protegido bool
+	SoMemoria bool
+	Agora     func() time.Time
+	Atraso    time.Duration
+}
+
+const atrasoPadrao = time.Second
+
+// Catalogo guarda em memória a lista padrão e os tipos vistos. Seguro para
+// uso concorrente; nenhuma chamada espera disco.
+type Catalogo struct {
+	mu        sync.Mutex
+	padrao    map[string]bool
+	vistos    map[string]*Visto
+	protegido bool
+	soMemoria bool
+	agora     func() time.Time
+	atraso    time.Duration
+}
+
+// NovoCatalogo cria o catálogo a partir do que a carga devolveu. Copia os
+// dados: mudar d depois não muda o catálogo.
+func NovoCatalogo(d Dados, o Opcoes) *Catalogo {
+	c := &Catalogo{
+		padrao:    make(map[string]bool, len(d.Padrao)),
+		vistos:    make(map[string]*Visto, len(d.Vistos)),
+		protegido: o.Protegido,
+		soMemoria: o.SoMemoria,
+		agora:     o.Agora,
+		atraso:    o.Atraso,
+	}
+	if c.agora == nil {
+		c.agora = time.Now
+	}
+	if c.atraso <= 0 {
+		c.atraso = atrasoPadrao
+	}
+	for _, p := range d.Padrao {
+		c.padrao[p] = true
+	}
+	for _, v := range d.Vistos {
+		c.vistos[v.Codigo] = &Visto{Codigo: v.Codigo, Vezes: v.Vezes, VistoEm: v.VistoEm}
+	}
+	return c
+}
+
+// Registrar conta uma execução para cada código distinto que passa em
+// CodigoRegistravel (os outros são ignorados) e marca a data de hoje. Devolve
+// novo true quando algum código não estava na lista padrão nem nos vistos.
+func (c *Catalogo) Registrar(codigos []string) (novo bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	hoje := c.agora().Format("2006-01-02")
+	contado := map[string]bool{}
+	for _, cod := range codigos {
+		if !CodigoRegistravel(cod) || contado[cod] {
+			continue
+		}
+		contado[cod] = true
+		v, ok := c.vistos[cod]
+		if !ok {
+			if !c.padrao[cod] {
+				novo = true
+			}
+			v = &Visto{Codigo: cod}
+			c.vistos[cod] = v
+		}
+		v.Vezes++
+		v.VistoEm = hoje
+	}
+	c.cortarLocked()
+	return novo
+}
+
+// cortarLocked tira os vistos que passam de MaxVistos, pela ordem de corte.
+// Não toca a lista padrão. Chamar com c.mu travado.
+func (c *Catalogo) cortarLocked() {
+	excesso := len(c.vistos) - MaxVistos
+	if excesso <= 0 {
+		return
+	}
+	vs := make([]Visto, 0, len(c.vistos))
+	for _, v := range c.vistos {
+		vs = append(vs, *v)
+	}
+	for _, v := range ordemDeCorte(vs)[:excesso] {
+		delete(c.vistos, v.Codigo)
+	}
+}
+
+// Listar devolve uma cópia do catálogo, na ordem da Visao.
+func (c *Catalogo) Listar() Visao {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	tipos := make([]Tipo, 0, len(c.padrao)+len(c.vistos))
+	for p := range c.padrao {
+		t := Tipo{Codigo: p, Padrao: true}
+		if v, ok := c.vistos[p]; ok {
+			t.Vezes, t.VistoEm = v.Vezes, v.VistoEm
+		}
+		tipos = append(tipos, t)
+	}
+	slices.SortFunc(tipos, func(a, b Tipo) int { return cmp.Compare(a.Codigo, b.Codigo) })
+	inicioVistos := len(tipos)
+	for cod, v := range c.vistos {
+		if !c.padrao[cod] {
+			tipos = append(tipos, Tipo{Codigo: cod, Vezes: v.Vezes, VistoEm: v.VistoEm})
+		}
+	}
+	slices.SortFunc(tipos[inicioVistos:], func(a, b Tipo) int {
+		return cmp.Or(cmp.Compare(b.Vezes, a.Vezes), cmp.Compare(a.Codigo, b.Codigo))
+	})
+	return Visao{Tipos: tipos, Protegido: c.protegido}
+}
