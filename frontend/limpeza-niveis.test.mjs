@@ -36,8 +36,10 @@ describe('padrão fora das Configurações', () => {
   });
 });
 
-describe('campo de tipos omitidos', () => {
-  it('relê a config gravada quando o salvamento falha', () => {
-    assert.match(settings, /await aoFalharSalvar\(\);[\s\S]{0,160}omitirCarregado = false;/);
+describe('etiquetas de tipos omitidos', () => {
+  it('etiquetas de tipos voltam à config gravada quando o salvamento falha', () => {
+    const etiquetas = readFileSync(new URL('./src/components/EtiquetasTipos.svelte', import.meta.url), 'utf8');
+    assert.match(settings, /await aoFalharSalvar\(\);\s*return false;/);
+    assert.match(etiquetas, /ehAtivo\(et\.codigo, config\.omitir_tipos\)/);
   });
 });

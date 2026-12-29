@@ -1,0 +1,155 @@
+[
+  {
+    "entrada": "EXTR",
+    "go": "EXTR",
+    "js": "EXTR",
+    "valido": true,
+    "registravel": true,
+    "cortou_digitos": false,
+    "diverge": false
+  },
+  {
+    "entrada": "  extr2 ",
+    "go": "EXTR",
+    "js": "extr",
+    "valido": true,
+    "registravel": true,
+    "cortou_digitos": true,
+    "diverge": false
+  },
+  {
+    "entrada": "EXTR2-",
+    "go": "EXTR2",
+    "js": "EXTR2",
+    "valido": true,
+    "registravel": false,
+    "cortou_digitos": false,
+    "diverge": false
+  },
+  {
+    "entrada": "extr-",
+    "go": "EXTR",
+    "js": "extr",
+    "valido": true,
+    "registravel": true,
+    "cortou_digitos": false,
+    "diverge": false
+  },
+  {
+    "entrada": "PETIÇÃO",
+    "go": "PETIÇÃO",
+    "js": "PETIÇÃO",
+    "valido": true,
+    "registravel": false,
+    "cortou_digitos": false,
+    "diverge": false
+  },
+  {
+    "entrada": "JOAO_SILVA",
+    "go": "JOAO_SILVA",
+    "js": "JOAO_SILVA",
+    "valido": true,
+    "registravel": false,
+    "cortou_digitos": false,
+    "diverge": false
+  },
+  {
+    "entrada": "FULANO-TAL",
+    "go": "FULANO-TAL",
+    "js": "FULANO-TAL",
+    "valido": true,
+    "registravel": false,
+    "cortou_digitos": false,
+    "diverge": false
+  },
+  {
+    "entrada": "CONTRATO DE FULANO",
+    "go": "CONTRATO DE FULANO",
+    "js": "CONTRATO DE FULANO",
+    "valido": true,
+    "registravel": false,
+    "cortou_digitos": false,
+    "diverge": false
+  },
+  {
+    "entrada": "A",
+    "go": "A",
+    "js": "A",
+    "valido": true,
+    "registravel": false,
+    "cortou_digitos": false,
+    "diverge": false
+  },
+  {
+    "entrada": "ABCDEFGHIJKLM",
+    "go": "ABCDEFGHIJKLM",
+    "js": "ABCDEFGHIJKLM",
+    "valido": true,
+    "registravel": false,
+    "cortou_digitos": false,
+    "diverge": false
+  },
+  {
+    "entrada": "ABCDEFGHIJKL",
+    "go": "ABCDEFGHIJKL",
+    "js": "ABCDEFGHIJKL",
+    "valido": true,
+    "registravel": true,
+    "cortou_digitos": false,
+    "diverge": false
+  },
+  {
+    "entrada": "DOCUMENTACAO",
+    "go": "DOCUMENTACAO",
+    "js": "DOCUMENTACAO",
+    "valido": true,
+    "registravel": true,
+    "cortou_digitos": false,
+    "diverge": false
+  },
+  {
+    "entrada": "123",
+    "go": "",
+    "js": "",
+    "valido": false,
+    "registravel": false,
+    "cortou_digitos": true,
+    "diverge": false
+  },
+  {
+    "entrada": "-",
+    "go": "",
+    "js": "",
+    "valido": false,
+    "registravel": false,
+    "cortou_digitos": false,
+    "diverge": false
+  },
+  {
+    "entrada": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "go": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "js": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "valido": true,
+    "registravel": false,
+    "cortou_digitos": false,
+    "diverge": false
+  },
+  {
+    "entrada": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "go": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "js": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "valido": false,
+    "registravel": false,
+    "cortou_digitos": false,
+    "diverge": false
+  },
+  {
+    "entrada": "straße",
+    "go": "STRAßE",
+    "js": "straße",
+    "valido": true,
+    "registravel": false,
+    "cortou_digitos": false,
+    "diverge": true
+  }
+]

@@ -118,11 +118,19 @@ test('Settings confirma com Check ao lado do controle, sem toast de sucesso', ()
   assert.match(settings, /import Salvo from '\.\/Salvo\.svelte'/);
   assert.match(settings, /criarConfirmacao\(/);
   assert.match(settings, /onDestroy\(confirmacao\.limpar\)/);
-  const campos = ['watchdog', 'pasta', 'ocr', 'limpeza', 'omitir', 'autostart', 'forcar', 'monitorarPdf', 'historico'];
+  const campos = ['watchdog', 'pasta', 'ocr', 'limpeza', 'autostart', 'forcar', 'monitorarPdf', 'historico'];
   for (const campo of campos) {
     assert.match(settings, new RegExp(`<Salvo campo="${campo}" \\{confirmado\\} />`), `${campo} sem confirmação`);
   }
   assert.equal((settings.match(/<Salvo\b/g) || []).length, campos.length);
+  // Os tipos omitidos e a lista padrão confirmam no rótulo das etiquetas, com
+  // o mesmo confirmado do Settings.
+  const etiquetas = ler('src', 'components', 'EtiquetasTipos.svelte');
+  for (const campo of ['omitir', 'padrao']) {
+    assert.match(etiquetas, new RegExp(`<Salvo campo="${campo}" \\{confirmado\\} />`), `${campo} sem confirmação`);
+  }
+  assert.match(settings, /<EtiquetasTipos[^>]*\{confirmado\}/);
+  assert.doesNotMatch(etiquetas, /'success'|\{#key confirmado\.n\}|class="salvo/);
   // O bloco do Check vive só no componente, não repetido em cada rótulo.
   assert.doesNotMatch(settings, /\{#key confirmado\.n\}|class="salvo/);
   assert.doesNotMatch(estilo(settings), /\.salvo\b/);

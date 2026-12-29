@@ -252,6 +252,33 @@ const FILA_HISTORICO = [
   concluidoAntes(34, ONTEM_1432 - 12 * 60000, { output_missing: true, unread_docs: 2 }),
 ];
 
+// Catálogo de tipos (tipos.Visao, internal/tipos/catalogo.go): a semente de
+// tipos.Semente, em ordem alfabética, e depois os vistos fora dela, por vezes
+// decrescente. Sem a chave tipos no estado, o stub serve a semente inativa e
+// nunca vista (instalação nova).
+const SEMENTE_TIPOS = ['ATOORD', 'COMP', 'CONTES', 'CONTR', 'CTPS', 'DECL', 'DESPADEC',
+  'DOCUMENTACAO', 'EMENDAINIC', 'END', 'INIC', 'PET', 'PROC', 'REPLICA', 'RG'];
+const tipoPadrao = (codigo, vezes = 0, visto_em = '') => ({ codigo, padrao: true, vezes, visto_em });
+const tipoVisto = (codigo, vezes, visto_em) => ({ codigo, padrao: false, vezes, visto_em });
+const visaoSemente = () => ({ tipos: SEMENTE_TIPOS.map((c) => tipoPadrao(c)), protegido: false });
+// Código longo fictício (40 letras): só pode vir da config, porque um visto
+// passa em CodigoRegistravel (2 a 12 letras).
+const CODIGO_LONGO = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.repeat(2).slice(0, 40);
+// Semente com COMP e PET vistos, e três vistos fora dela: 9 vezes, 3 (12
+// letras, o mais longo que o registro aceita) e 1.
+const VISAO_TIPOS = () => ({
+  tipos: [
+    ...SEMENTE_TIPOS.map((c) => (c === 'COMP' ? tipoPadrao(c, 14, '2026-01-01') : c === 'PET' ? tipoPadrao(c, 22, '2026-01-02') : tipoPadrao(c))),
+    tipoVisto('LAUDO', 9, '2026-01-01'),
+    tipoVisto('PROCURACAOAD', 3, '2025-12-18'),
+    tipoVisto('OFIC', 1, '2025-12-30'),
+  ],
+  protegido: false,
+});
+// Monitoramento e Sistema recolhidos (true = recolhida): o bloco Processamento à vista.
+const CATEGORIAS_TIPOS = { monitoramento: true, processamento: false, sistema: true };
+const CONFIG_TIPOS = { ...CONFIG, ocr_mode: 'normal', forcar_ocr: false };
+
 // listaAltoContraste: states captured with forced colors, from review.json
 // (visual.alto_contraste). A missing list or key is an empty list.
 export function listaAltoContraste(config) {
@@ -349,6 +376,36 @@ export const ESTADOS = {
     // Com Processamento recolhida o bloco Atualizações cabe a 768px: versão nova disponível.
     atualizacao: atualizacao({ fase: 'disponivel' }),
   },
+  // Etiquetas de tipos (EtiquetasTipos.svelte): COMP da semente, o visto LAUDO,
+  // EXTR2 (só da config, "ainda não visto") e o código longo, ativos; com as 15
+  // da semente e os três vistos, "Ver todos" esconde as que passam das 8.
+  'configuracoes-tipos': {
+    config: { ...CONFIG_TIPOS, omitir_tipos: ['COMP', 'LAUDO', 'EXTR2', CODIGO_LONGO] },
+    fila: [],
+    pausado: false,
+    LogAtivo: false,
+    categorias: CATEGORIAS_TIPOS,
+    tipos: VISAO_TIPOS(),
+  },
+  // Pior caso da spec §5.4: as 8 primeiras da ordem ativas.
+  'configuracoes-tipos-ativas': {
+    config: { ...CONFIG_TIPOS, omitir_tipos: SEMENTE_TIPOS.slice(0, 8) },
+    fila: [],
+    pausado: false,
+    LogAtivo: false,
+    categorias: CATEGORIAS_TIPOS,
+    tipos: visaoSemente(),
+  },
+  // tipos.json ilegível ou de versão nova: salvar, excluir da lista padrão e
+  // esquecer ficam com aria-disabled; ativar e "Remover" seguem.
+  'configuracoes-tipos-protegido': {
+    config: { ...CONFIG_TIPOS, omitir_tipos: ['COMP', 'LAUDO', 'EXTR2'] },
+    fila: [],
+    pausado: false,
+    LogAtivo: false,
+    categorias: CATEGORIAS_TIPOS,
+    tipos: { ...VISAO_TIPOS(), protegido: true },
+  },
 };
 
 // instalarStubs runs in the browser (page.addInitScript) before any app code.
@@ -381,6 +438,14 @@ export function instalarStubs({ estado, tema, versao }) {
     // Sem a chave no estado, atualizador ligado e sem consulta (fase vazia).
     EstadoAtualizacao: estado.atualizacao ?? { ativo: true, fase: '', versao: '', progresso: 0, mensagem: '', modo: '', motivo: '', atual: versao ?? '' },
     GetVersao: versao ?? '',
+    // Sem a chave no estado, o catálogo de uma instalação nova: a semente
+    // inativa e nunca vista. Literal aqui porque esta função roda no navegador
+    // (addInitScript serializa só o corpo); estados.test.mjs a compara com o Go.
+    GetTiposConhecidos: estado.tipos ?? {
+      tipos: ['ATOORD', 'COMP', 'CONTES', 'CONTR', 'CTPS', 'DECL', 'DESPADEC', 'DOCUMENTACAO', 'EMENDAINIC', 'END',
+        'INIC', 'PET', 'PROC', 'REPLICA', 'RG'].map((codigo) => ({ codigo, padrao: true, vezes: 0, visto_em: '' })),
+      protegido: false,
+    },
     AbrirPastaLogs: undefined,
     ReprocessQueueItem: (_id, _ocr, _limpeza, _forcar) => undefined,
     SelectZipFiles: [],

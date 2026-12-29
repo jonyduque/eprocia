@@ -26,12 +26,95 @@ const CATEGORIAS = ['lida_nativa', 'lida_ocr', 'vazia', 'sem_ocr', 'com_erro'];
 const ATUALIZACAO = ['atualizacao-em-dia', 'atualizacao-disponivel', 'atualizacao-instalador', 'atualizacao-so-avisar',
   'atualizacao-incompleta', 'atualizacao-baixando', 'atualizacao-instalada', 'atualizacao-aguardando-fila', 'atualizacao-erro',
   'atualizacao-reiniciando'];
-const NOVOS = ['historico', 'relatorio', 'fila-pdf', 'configuracoes-log', 'configuracoes-none', 'configuracoes-recolhida', ...ATUALIZACAO];
+const TIPOS_ESTADOS = ['configuracoes-tipos', 'configuracoes-tipos-ativas', 'configuracoes-tipos-protegido'];
+const NOVOS = ['historico', 'relatorio', 'fila-pdf', 'configuracoes-log', 'configuracoes-none', 'configuracoes-recolhida', ...ATUALIZACAO, ...TIPOS_ESTADOS];
+
+// tipos.Semente lida do Go (internal/tipos/codigos.go), a mesma que o app usa
+// sem tipos.json.
+const SEMENTE_GO = (() => {
+  const src = readFileSync(new URL('../../internal/tipos/codigos.go', import.meta.url), 'utf8');
+  const bloco = src.match(/var Semente = \[\]string\{([^}]*)\}/)?.[1] ?? '';
+  return [...bloco.matchAll(/"([A-Z]+)"/g)].map((m) => m[1]);
+})();
+// Código longo fictício: 40 letras de A a Z repetidas.
+const LONGO = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.repeat(2).slice(0, 40);
+
+// Formato de tipos.Visao (internal/tipos/catalogo.go, models.ts).
+function conferirVisao(v, rotulo) {
+  assert.deepEqual(Object.keys(v).sort(), ['protegido', 'tipos'], `${rotulo}: chaves da Visao`);
+  assert.equal(typeof v.protegido, 'boolean', `${rotulo}: protegido`);
+  assert.ok(Array.isArray(v.tipos), `${rotulo}: tipos`);
+  for (const t of v.tipos) {
+    assert.deepEqual(Object.keys(t).sort(), ['codigo', 'padrao', 'vezes', 'visto_em'], `${rotulo}: chaves de ${t.codigo}`);
+    assert.equal(typeof t.codigo, 'string');
+    assert.equal(typeof t.padrao, 'boolean');
+    assert.ok(Number.isInteger(t.vezes) && t.vezes >= 0, `${rotulo}: vezes de ${t.codigo}`);
+    assert.ok(t.vezes === 0 ? t.visto_em === '' : /^\d{4}-\d{2}-\d{2}$/.test(t.visto_em), `${rotulo}: visto_em de ${t.codigo}`);
+    // Vistos fora da lista padrão passam em CodigoRegistravel, como no app.
+    if (!t.padrao) assert.match(t.codigo, /^[A-Z]{2,12}$/, `${rotulo}: visto não registrável ${t.codigo}`);
+  }
+}
+
+// Só códigos fictícios: letras A-Z e espaço, os da semente e o longo. Exceção:
+// dígitos no fim são aceitos, pelo EXTR2 (código só da config, ainda não visto).
+function conferirCodigoFicticio(c, rotulo) {
+  assert.ok(SEMENTE_GO.includes(c) || c === LONGO || /^[A-Z ]+\d*$/.test(c), `${rotulo}: código fora do padrão fictício: ${c}`);
+}
 
 describe('estados visuais', () => {
   it('cobre os estados da review.json', () => {
     assert.deepEqual(Object.keys(ESTADOS).sort(),
-      ['configuracoes', 'configuracoes-log', 'configuracoes-none', 'configuracoes-recolhida', 'erro', 'fila', 'fila-pdf', 'historico', 'nao-lidos', 'processando', 'relatorio', 'vazio', ...ATUALIZACAO].sort());
+      ['configuracoes', 'configuracoes-log', 'configuracoes-none', 'configuracoes-recolhida', 'erro', 'fila', 'fila-pdf', 'historico', 'nao-lidos', 'processando', 'relatorio', 'vazio', ...ATUALIZACAO, ...TIPOS_ESTADOS].sort());
+  });
+
+  it('semente do Go lida: 15 códigos', () => {
+    assert.equal(SEMENTE_GO.length, 15);
+  });
+
+  it('configuracoes-tipos*: tipos com o formato de tipos.Visao, códigos fictícios e o bloco Processamento aberto', () => {
+    for (const nome of TIPOS_ESTADOS) {
+      const e = ESTADOS[nome];
+      assert.ok(e.tipos, `${nome}: sem tipos`);
+      conferirVisao(e.tipos, nome);
+      for (const t of e.tipos.tipos) conferirCodigoFicticio(t.codigo, nome);
+      for (const c of e.config.omitir_tipos ?? []) conferirCodigoFicticio(c, nome);
+      // A lista padrão da Visao é a semente, em ordem alfabética, antes dos vistos.
+      const padrao = e.tipos.tipos.filter((t) => t.padrao).map((t) => t.codigo);
+      assert.deepEqual(padrao, SEMENTE_GO, `${nome}: lista padrão`);
+      assert.deepEqual(e.categorias, { monitoramento: true, processamento: false, sistema: true }, `${nome}: categorias`);
+    }
+  });
+
+  it('configuracoes-tipos: três vistos fora da semente (9 vezes, 1 vez, 12 letras), COMP, um visto, EXTR2 e o código longo ativos', () => {
+    const e = ESTADOS['configuracoes-tipos'];
+    const vistos = e.tipos.tipos.filter((t) => !t.padrao);
+    assert.equal(vistos.length, 3);
+    assert.ok(vistos.some((t) => t.vezes === 9) && vistos.some((t) => t.vezes === 1), 'um com 9 vezes e um com 1');
+    assert.ok(vistos.some((t) => t.codigo.length === 12), 'um visto com 12 letras');
+    const omitir = e.config.omitir_tipos;
+    assert.ok(omitir.includes('COMP'), 'COMP');
+    assert.ok(omitir.includes('EXTR2'), 'EXTR2, só da config');
+    assert.ok(omitir.includes(LONGO), 'código longo, só da config');
+    assert.ok(omitir.some((c) => vistos.some((t) => t.codigo === c)), 'um visto ativo');
+    // EXTR2 e o longo não estão no catálogo: ficam "ainda não visto".
+    for (const c of ['EXTR2', LONGO]) assert.ok(!e.tipos.tipos.some((t) => t.codigo === c), `${c} no catálogo`);
+  });
+
+  it('configuracoes-tipos-ativas: as 8 primeiras da semente em omitir_tipos', () => {
+    const e = ESTADOS['configuracoes-tipos-ativas'];
+    assert.deepEqual(e.config.omitir_tipos, SEMENTE_GO.slice(0, 8));
+    assert.equal(e.tipos.protegido, false);
+  });
+
+  it('configuracoes-tipos-protegido: catálogo protegido', () => {
+    assert.equal(ESTADOS['configuracoes-tipos-protegido'].tipos.protegido, true);
+  });
+
+  it('capturar.mjs rola #etiquetas-tipos e salva também com o painel em 280 px', () => {
+    const src = readFileSync(new URL('./capturar.mjs', import.meta.url), 'utf8');
+    assert.match(src, /nome\.startsWith\('configuracoes-tipos'\)/);
+    assert.ok(src.includes("document.querySelector('#etiquetas-tipos')"), 'sem rolar #etiquetas-tipos');
+    assert.ok(src.includes("'-280'"), 'sem o sufixo -280');
   });
 
   it('relatorio: três concluídos, um só nativo, um com OCR e em branco, um com os três avisos e atencao', () => {
@@ -220,8 +303,16 @@ describe('estados visuais', () => {
       assert.equal(await window.go.main.App.GetVersao(), '0.4.4');
       assert.equal(await window.go.main.App.AbrirPastaLogs(), undefined);
       assert.equal(await window.go.main.App.ReprocessQueueItem('x', 'normal', 'standard', true), undefined);
+      // Sem a chave tipos, o catálogo de uma instalação nova: a semente inativa,
+      // nunca vista; todo estado abre com as etiquetas e sem erro.
+      const semente = await window.go.main.App.GetTiposConhecidos();
+      conferirVisao(semente, 'stub padrão');
+      assert.deepEqual(semente, { tipos: SEMENTE_GO.map((codigo) => ({ codigo, padrao: true, vezes: 0, visto_em: '' })), protegido: false });
       instalarStubs({ estado: ESTADOS.configuracoes, tema: 'escuro' });
       assert.deepEqual(await window.go.main.App.EstadoAtualizacao(), ESTADOS.configuracoes.atualizacao);
+      assert.deepEqual(await window.go.main.App.GetTiposConhecidos(), semente);
+      instalarStubs({ estado: ESTADOS['configuracoes-tipos-protegido'], tema: 'escuro' });
+      assert.deepEqual(await window.go.main.App.GetTiposConhecidos(), ESTADOS['configuracoes-tipos-protegido'].tipos);
       instalarStubs({ estado: ESTADOS['configuracoes-log'], tema: 'escuro' });
       assert.equal(await window.go.main.App.LogAtivo(), true);
       // O app abre com o painel recolhido e as categorias fechadas quando não há

@@ -137,6 +137,43 @@ export const AJUDA_MONITORAR_PDF =
   'Cada PDF novo na pasta ganha um TXT ao lado, inclusive boletos e outros PDFs que não são de processo. Ao ligar e a cada abertura, os PDFs das últimas 24 h ainda sem TXT também são convertidos';
 export const TIPO_ENTRADA = { zip: 'ZIP', pdf: 'PDF' };
 
+// Catálogo de tipos para omitir (etiquetas do bloco Processamento).
+export const TIPOS = {
+  rotulo: 'Omitir documentos dos tipos',
+  ajuda: 'O documento vira um aviso no texto e não é lido.',
+  aindaNaoVisto: 'Ainda não visto',
+  listaPadrao: 'Lista padrão',
+  verMenos: 'Ver menos',
+  outroCodigo: 'Outro código',
+  outroCodigoRotulo: 'Outro código de tipo',
+  adicionar: 'Adicionar',
+  erroVazio: 'Digite ao menos uma letra do código',
+  erroLongo: 'O código pode ter até 255 caracteres.',
+};
+// Igual a msgCatalogoProtegido (app_tipos.go); tipos.test.mjs confere.
+export const DICA_CATALOGO_PROTEGIDO =
+  'O arquivo de tipos não pôde ser lido ou é de uma versão mais nova; o catálogo de tipos fica só de leitura nesta sessão.';
+export const rotuloOmitir = (c) => `Omitir ${c}`;
+export const rotuloSalvarPadrao = (c) => `Salvar ${c} na lista padrão`;
+export const rotuloExcluirPadrao = (c) => `Excluir ${c} da lista padrão`;
+export const rotuloEsquecer = (c) => `Esquecer ${c}`;
+export const rotuloRemover = (c) => `Remover ${c}`;
+// vistoEm no formato AAAA-MM-DD (data local gravada no tipos.json).
+export function textoVisto(vezes, vistoEm) {
+  const base = vezes === 1 ? 'Visto 1 vez' : `Visto ${vezes} vezes`;
+  const m = /^\d{4}-(\d{2})-(\d{2})$/.exec(vistoEm || '');
+  return m ? `${base}, último em ${m[2]}/${m[1]}` : base;
+}
+export const textoVerTodos = (m) => `Ver todos (${m})`;
+export const anuncioOmitido = (c) => `${c} omitido`;
+export const anuncioVoltaASerLido = (c) => `${c} volta a ser lido`;
+export const anuncioSalvoNaLista = (c) => `${c} salvo na lista padrão`;
+export const anuncioExcluidoDaLista = (c) => `${c} excluído da lista padrão`;
+export const anuncioEsquecido = (c) => `${c} esquecido; volta se aparecer em outro processo`;
+export const anuncioRemovido = (c) => `${c} removido; volta a ser lido`;
+export const textoCodigoCortado = (digitado, codigo) =>
+  `Os números no fim do código são ignorados: ${digitado} vale como ${codigo}.`;
+
 // Histórico da fila ao reabrir (lista da última sessão).
 export const HISTORICO = {
   interrompido: 'Interrompido',

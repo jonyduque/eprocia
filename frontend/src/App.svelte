@@ -637,7 +637,7 @@
         <!-- Settings Component -->
         <!-- Sem importação no painel: os ZIPs entram só pela fila (botão da
              fila vazia) ou arrastados para a janela. -->
-        <Settings bind:config {erroConfig} {logAtivo} {estadoAtualizacao} {filaOcupada} aoFalharSalvar={refreshConfig} avisar={avisarPainel} />
+        <Settings bind:config {erroConfig} {logAtivo} {estadoAtualizacao} {filaOcupada} painelAberto={!sidebarCollapsed} aoFalharSalvar={refreshConfig} avisar={avisarPainel} />
       </div>
 
       <div class="painel-aviso">
