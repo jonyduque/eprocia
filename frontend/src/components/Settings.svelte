@@ -368,6 +368,7 @@
             confirmarPadrao={confirmarPadrao}
             avisar={avisar}
             recarregarConfig={aoFalharSalvar}
+            anunciar={anunciar}
           />
         </div>
       </div>

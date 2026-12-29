@@ -255,3 +255,25 @@ export function entradaOutroCodigo(texto, lista, omitir) {
   if (!existente) return { acao: 'novo', codigo, corte };
   return { acao: 'existente', codigo: existente.codigo, ativar: !ehAtivo(existente.codigo, omitir), corte };
 }
+
+// Anúncio com a frase do corte de dígitos junto (spec §5.3); sem anúncio (a
+// etiqueta já estava ativa), só a frase do corte.
+export function fraseComCorte(frase, corte) {
+  if (!corte) return frase;
+  return frase ? `${frase}. ${corte}` : corte;
+}
+
+// Aberturas da lista: cada uma pega um número; o retorno de uma que não é mais
+// a última (outra começou enquanto ela esperava o binding) é descartado.
+export function criarAberturas() {
+  let ultima = 0;
+  return {
+    nova() {
+      ultima += 1;
+      return ultima;
+    },
+    vale(n) {
+      return n === ultima && n > 0;
+    },
+  };
+}

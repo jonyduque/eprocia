@@ -14,6 +14,7 @@
   import {
     aVista,
     acrescentarNovos,
+    criarAberturas,
     criarTrava,
     criarVisibilidade,
     descricaoEtiqueta,
@@ -23,6 +24,7 @@
     iconesDaEtiqueta,
     juntarTipos,
     entradaOutroCodigo,
+    fraseComCorte,
     mesmoCodigo
   } from '../lib/tipos.js';
   import {
@@ -49,6 +51,8 @@
   // Salvo do campo "padrao" e anúncio, depois de um binding do catálogo sem erro.
   export let confirmarPadrao = () => {};
   export let avisar = () => {};
+  // Região role="status" do Settings (anúncio sem gravação, como a frase do corte).
+  export let anunciar = () => {};
   // Relê a config gravada (o Go põe o código em maiúsculas).
   export let recarregarConfig = async () => {};
 
@@ -76,8 +80,14 @@
     }
   }
 
+  const aberturas = criarAberturas();
+
   async function abrir() {
-    visao = await lerVisao(() => GetTiposConhecidos());
+    const abertura = aberturas.nova();
+    const v = await lerVisao(() => GetTiposConhecidos());
+    // Outra abertura começou enquanto esta esperava: o retorno desta é velho.
+    if (!aberturas.vale(abertura)) return;
+    visao = v;
     lista = juntarTipos(visao, config.omitir_tipos);
     aVistaAgora = aVista(lista, config.omitir_tipos);
     verTodos = false;
@@ -115,8 +125,10 @@
   // Ações que mexem no tipos.json mostram o Salvo da "Lista padrão".
   const DO_CATALOGO = new Set(['salvar', 'excluir-padrao', 'esquecer']);
 
-  async function acionar(et, acao, botao) {
-    if (!trava.tentar(et.codigo)) return;
+  // Devolve se a ação deu certo. corte: frase do corte de dígitos do campo
+  // "Outro código" (D9), anunciada junto do "omitido".
+  async function acionar(et, acao, botao, corte = '') {
+    if (!trava.tentar(et.codigo)) return false;
     trava = trava;
     try {
       const efeito = acao === 'excluir' ? iconesDaEtiqueta(et).excluir : acao;
@@ -128,13 +140,13 @@
         SalvarTipoPadrao,
         ExcluirTipoPadrao,
         EsquecerTipo,
-        gravarOmitir
+        gravarOmitir: (lista, frase) => gravarOmitir(lista, fraseComCorte(frase, corte))
       });
       if (!r.ok) {
         if (r.erro) avisar(r.erro, 'error');
         await tick();
         (botao?.isConnected ? botao : botaoDe(et.codigo, 'codigo'))?.focus();
-        return;
+        return false;
       }
       let alvo = null;
       if (r.etiqueta) {
@@ -154,6 +166,7 @@
       } else {
         (botaoDe(et.codigo, r.foco) ?? botaoDe(et.codigo, 'codigo'))?.focus();
       }
+      return true;
     } finally {
       trava.soltar(et.codigo);
       trava = trava;
@@ -190,15 +203,22 @@
       if (entrada.acao === 'existente') {
         const existente = lista.find((et) => mesmoCodigo(et.codigo, codigo));
         porAVista(existente.codigo);
-        texto = '';
-        fraseCorte = corte;
         await tick();
-        if (entrada.ativar) await acionar(existente, 'alternar', botaoDe(existente.codigo, 'codigo'));
-        else botaoDe(existente.codigo, 'codigo')?.focus();
+        let ok = true;
+        if (entrada.ativar) ok = await acionar(existente, 'alternar', botaoDe(existente.codigo, 'codigo'), corte);
+        else {
+          botaoDe(existente.codigo, 'codigo')?.focus();
+          // Já ativa: não há "omitido"; anuncia só a frase do corte.
+          if (corte) anunciar(fraseComCorte('', corte));
+        }
+        // Na falha, o texto digitado fica no campo.
+        if (ok) {
+          texto = '';
+          fraseCorte = corte;
+        }
         return;
       }
-      const frase = corte ? `${anuncioOmitido(codigo)}. ${corte}` : anuncioOmitido(codigo);
-      const ok = await gravarOmitir([...(config.omitir_tipos ?? []), codigo], frase);
+      const ok = await gravarOmitir([...(config.omitir_tipos ?? []), codigo], fraseComCorte(anuncioOmitido(codigo), corte));
       if (!ok) return;
       await recarregarConfig();
       await tick();

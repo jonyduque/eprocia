@@ -27,6 +27,8 @@ import {
   criarVisibilidade,
   executarAcao,
   entradaOutroCodigo,
+  fraseComCorte,
+  criarAberturas,
 } from './src/lib/tipos.js';
 import {
   TIPOS,
@@ -438,4 +440,23 @@ test('entradaOutroCodigo: inválido, novo e já presente (D9)', () => {
   assert.deepEqual(entradaOutroCodigo('extr2', lista, omitir), {
     acao: 'existente', codigo: 'EXTR', ativar: false, corte: textoCodigoCortado('extr2', 'extr'),
   });
+});
+
+test('fraseComCorte: a frase do corte vai junto do anúncio, ou sozinha (spec §5.3)', () => {
+  const corte = textoCodigoCortado('EXTR2', 'EXTR');
+  assert.equal(fraseComCorte(anuncioOmitido('EXTR'), corte), `${anuncioOmitido('EXTR')}. ${corte}`);
+  assert.equal(fraseComCorte(anuncioOmitido('EXTR'), ''), anuncioOmitido('EXTR'));
+  // Etiqueta já ativa: não há "omitido"; anuncia só o corte.
+  assert.equal(fraseComCorte('', corte), corte);
+  assert.equal(fraseComCorte('', ''), '');
+});
+
+test('criarAberturas: só a abertura mais nova vale', () => {
+  const ab = criarAberturas();
+  const a = ab.nova();
+  assert.equal(ab.vale(a), true);
+  const b = ab.nova();
+  assert.equal(ab.vale(a), false, 'a antiga, que volta depois da nova, é descartada');
+  assert.equal(ab.vale(b), true);
+  assert.equal(criarAberturas().vale(a), false, 'contadores independentes');
 });

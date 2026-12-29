@@ -162,7 +162,7 @@ test('trava: aria-disabled com travada( nos três botões; handler começa por t
     }
   }
   const h = corpo(script(etiquetas), 'async function acionar(');
-  assert.match(h, /^\{\s*if \(!trava\.tentar\(et\.codigo\)\) return;/);
+  assert.match(h, /^\{\s*if \(!trava\.tentar\(et\.codigo\)\) return false;/);
   assert.match(h, /trava\.soltar\(et\.codigo\)/);
   assert.match(h, /executarAcao\(/);
   assert.match(h, /focoAoSumir\(/);
@@ -205,6 +205,16 @@ test('evento e visibilidade: abrir só na transição', () => {
   assert.match(ab, /verTodos = false/);
   assert.match(ab, /juntarTipos\(/);
   assert.match(ab, /aVista\(/);
+  // Duas aberturas em curso: o retorno da mais antiga é descartado antes de
+  // tocar em visao, lista e aVistaAgora.
+  assert.match(s, /const aberturas = criarAberturas\(\);/);
+  assert.match(s, /import \{[^}]*criarAberturas[^}]*\} from '\.\.\/lib\/tipos\.js'/);
+  assert.match(ab, /^\{\s*const abertura = aberturas\.nova\(\);\s*const v = await lerVisao\(\(\) => GetTiposConhecidos\(\)\);/);
+  const descarte = ab.indexOf('if (!aberturas.vale(abertura)) return;');
+  assert.ok(descarte > 0, 'abrir sem descarte da abertura antiga');
+  for (const atrib of ['visao = v', 'lista = ', 'aVistaAgora = ', 'verTodos = false']) {
+    assert.ok(ab.indexOf(atrib) > descarte, `${atrib} antes do descarte`);
+  }
   // Nenhum outro $: chama abrir (mudar a config com a lista visível não reordena).
   const reativos = s.split('\n').filter((l) => /^\s*\$:/.test(l));
   assert.equal(reativos.filter((l) => l.includes('abrir(')).length, 1);
@@ -254,8 +264,29 @@ test('D9: "Outro código" já presente ativa a etiqueta existente, sem duplicar'
   assert.match(ramo, /return;\s*\}$/);
   assert.doesNotMatch(ramo, /gravarOmitir\(|lista = \[/);
   assert.match(ramo, /porAVista\(existente\.codigo\)/);
-  assert.match(ramo, /if \(entrada\.ativar\) await acionar\(existente, 'alternar'/);
-  assert.match(ramo, /else botaoDe\(existente\.codigo, 'codigo'\)\?\.focus\(\)/);
+  assert.match(ramo, /if \(entrada\.ativar\) ok = await acionar\(existente, 'alternar', botaoDe\(existente\.codigo, 'codigo'\), corte\);/);
+  assert.match(ramo, /botaoDe\(existente\.codigo, 'codigo'\)\?\.focus\(\);/);
+  // Já ativa: não há "omitido"; anuncia só a frase do corte (spec §5.3).
+  assert.match(ramo, /if \(corte\) anunciar\(fraseComCorte\('', corte\)\);/);
+  // O campo só é limpo depois de gravar; na falha, o texto digitado fica.
+  assert.equal((ramo.match(/texto = ''/g) || []).length, 1);
+  assert.match(ramo, /if \(ok\) \{\s*texto = '';\s*fraseCorte = corte;\s*\}/);
+});
+
+test('D9 e campo: a frase do corte entra no anúncio do "omitido"', () => {
+  const s = script(etiquetas);
+  assert.match(s, /export let anunciar = /);
+  assert.match(tag(settings, '<EtiquetasTipos'), /anunciar=\{anunciar\}/);
+  const h = corpo(s, 'async function acionar(');
+  assert.match(s, /async function acionar\(et, acao, botao, corte = ''\)/);
+  assert.match(h, /gravarOmitir: \(lista, frase\) => gravarOmitir\(lista, fraseComCorte\(frase, corte\)\)/);
+  assert.match(h, /return true;/);
+  assert.match(h, /if \(!r\.ok\) \{[\s\S]*?return false;/);
+  const ad = corpo(s, 'async function adicionar(');
+  assert.match(ad, /gravarOmitir\(\[\.\.\.\(config\.omitir_tipos \?\? \[\]\), codigo\], fraseComCorte\(anuncioOmitido\(codigo\), corte\)\)/);
+  // Código novo: o campo só é limpo depois do gravarOmitir que deu certo.
+  const fim = ad.slice(ad.indexOf('if (!ok) return;'));
+  assert.ok(fim.length > 0 && ad.lastIndexOf("texto = ''") > ad.indexOf('if (!ok) return;'));
 });
 
 test('ARIA só a permitida (R5.4.1)', () => {
