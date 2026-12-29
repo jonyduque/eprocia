@@ -401,6 +401,16 @@ test('foco: anel global de --focus-ring, afastado para dentro na etiqueta', () =
   assert.equal(px(r, 'outline-color'), null);
 });
 
+test('cantos de fora do código e do último ícone com raio de 3 px: anel e :active não passam da moldura', () => {
+  // A moldura tem raio 4 e borda 1: dentro dela o canto é de 3 px. O anel de
+  // foco e o realce de :active (box-shadow inset global) seguem o raio do botão.
+  const s = estilo(etiquetas);
+  assert.equal(px(regra(s, '.etiqueta-codigo'), 'border-radius'), '3px 0 0 3px');
+  // Toda etiqueta termina no excluir: o último botão é sempre um ícone.
+  assert.equal(px(regra(s, '.etiqueta button:last-of-type'), 'border-radius'), '0 3px 3px 0');
+  assert.equal(px(regra(s, '.etiqueta-icone'), 'border-radius'), null, 'raio só no último ícone');
+});
+
 test('entrada da etiqueta com fade em --dur-fast, zerado com movimento reduzido', () => {
   const sc = script(etiquetas);
   assert.match(sc, /import \{ fade \} from 'svelte\/transition';/);

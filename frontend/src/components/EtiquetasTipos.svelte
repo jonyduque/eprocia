@@ -426,6 +426,14 @@
     margin: -1px 0;
     padding: 0 6px;
     border-right: 1px solid var(--border);
+    /* Canto de dentro da moldura (raio 4 menos a borda): o anel de foco e o
+       realce de :active seguem o raio e não passam por cima da borda curva. */
+    border-radius: 3px 0 0 3px;
+  }
+
+  /* Toda etiqueta termina no excluir: o último botão é sempre um ícone. */
+  .etiqueta button:last-of-type {
+    border-radius: 0 3px 3px 0;
   }
 
   .etiqueta-codigo :global(svg) {

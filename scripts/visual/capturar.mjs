@@ -162,7 +162,58 @@ async function main() {
             await page.evaluate(() => document.querySelector('[data-bloco="atualizacoes"]')?.scrollIntoView({ block: 'center' }));
             await page.waitForTimeout(200);
           }
+          // Etiquetas de tipos (EtiquetasTipos.svelte) no meio do bloco Processamento.
+          const rolarEtiquetas = async () => {
+            await page.evaluate(() => document.querySelector('#etiquetas-tipos')?.scrollIntoView({ block: 'center' }));
+            await page.waitForTimeout(200);
+          };
+          const tipos = nome.startsWith('configuracoes-tipos');
+          if (tipos) await rolarEtiquetas();
           await salvar('');
+
+          if (tipos) {
+            // O mouse sai de cima das etiquetas para não pegar o hover.
+            const tirarMouse = () => page.mouse.move(w - 30, h - 60);
+            if (nome === 'configuracoes-tipos') {
+              // Foco de teclado no último ícone da primeira etiqueta ativa (o anel
+              // perto do canto arredondado) e o mesmo ícone pressionado (:active).
+              const ultimo = '.etiqueta.ativa .etiqueta-icone:last-of-type';
+              if (await page.$(ultimo)) {
+                await tirarMouse();
+                await page.keyboard.press('Shift');
+                await page.focus(ultimo);
+                await page.waitForTimeout(200);
+                await salvar('-foco');
+                await page.evaluate(() => document.activeElement?.blur());
+                const b = await page.locator(ultimo).first().boundingBox();
+                // Aperta sem soltar em cima: o clique (excluir) não acontece.
+                await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+                await page.mouse.down();
+                await page.waitForTimeout(100);
+                await salvar('-pressionado');
+                await tirarMouse();
+                await page.mouse.up();
+                await page.evaluate(() => document.activeElement?.blur());
+              }
+              // Todas as etiquetas, com os vistos inativos e "Ver menos".
+              const ver = await page.$('.ver-todos');
+              if (ver) {
+                await ver.click();
+                await tirarMouse();
+                await rolarEtiquetas();
+                await salvar('-ver-todos');
+                await ver.click();
+                await page.waitForTimeout(200);
+              }
+            }
+            // Painel no mínimo (280 px), como o configuracoes-log.
+            if (await arrastarDivisor(page, 20)) {
+              await page.waitForTimeout(300);
+              await tirarMouse();
+              await rolarEtiquetas();
+              await salvar('-280');
+            }
+          }
 
           // Painéis que abrem dentro da linha: a atividade dos documentos do item
           // em processamento e o formulário de reprocessar de um item concluído.
