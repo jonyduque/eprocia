@@ -181,6 +181,9 @@ func (a *App) ligarMonitor(ctx context.Context) {
 // fila não emite eventos.
 func (a *App) iniciarFila(ctx context.Context) {
 	a.pipeline = etl.NewPipeline()
+	// Antes da fila e do histórico: o gancho já está ligado quando o primeiro
+	// item chega.
+	a.iniciarTipos()
 	a.queue = etl.NewQueue(a.pipeline)
 	if a.apos > 0 {
 		a.queue.Reter()

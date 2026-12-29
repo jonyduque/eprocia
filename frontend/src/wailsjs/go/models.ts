@@ -445,3 +445,58 @@ export namespace models {
 
 }
 
+export namespace tipos {
+	
+	export class Tipo {
+	    codigo: string;
+	    padrao: boolean;
+	    vezes: number;
+	    visto_em: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new Tipo(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.codigo = source["codigo"];
+	        this.padrao = source["padrao"];
+	        this.vezes = source["vezes"];
+	        this.visto_em = source["visto_em"];
+	    }
+	}
+	export class Visao {
+	    tipos: Tipo[];
+	    protegido: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new Visao(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.tipos = this.convertValues(source["tipos"], Tipo);
+	        this.protegido = source["protegido"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+
+}
+

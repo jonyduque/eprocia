@@ -42,8 +42,16 @@ export function CopyOutput(arg1) {
   return window['go']['main']['App']['CopyOutput'](arg1);
 }
 
+export function EsquecerTipo(arg1) {
+  return window['go']['main']['App']['EsquecerTipo'](arg1);
+}
+
 export function EstadoAtualizacao() {
   return window['go']['main']['App']['EstadoAtualizacao']();
+}
+
+export function ExcluirTipoPadrao(arg1) {
+  return window['go']['main']['App']['ExcluirTipoPadrao'](arg1);
 }
 
 export function GetConfig() {
@@ -56,6 +64,10 @@ export function GetQueue() {
 
 export function GetQueueActivity(arg1) {
   return window['go']['main']['App']['GetQueueActivity'](arg1);
+}
+
+export function GetTiposConhecidos() {
+  return window['go']['main']['App']['GetTiposConhecidos']();
 }
 
 export function GetVersao() {
@@ -120,6 +132,10 @@ export function ReprocessQueueItem(arg1, arg2, arg3, arg4) {
 
 export function ResumeQueue() {
   return window['go']['main']['App']['ResumeQueue']();
+}
+
+export function SalvarTipoPadrao(arg1) {
+  return window['go']['main']['App']['SalvarTipoPadrao'](arg1);
 }
 
 export function SaveConfig(arg1) {

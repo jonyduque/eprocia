@@ -3,6 +3,7 @@
 import {atualizacao} from '../models';
 import {models} from '../models';
 import {etl} from '../models';
+import {tipos} from '../models';
 
 export function AbrirNovidades():Promise<void>;
 
@@ -24,13 +25,19 @@ export function ClearQueue():Promise<void>;
 
 export function CopyOutput(arg1:string):Promise<void>;
 
+export function EsquecerTipo(arg1:string):Promise<void>;
+
 export function EstadoAtualizacao():Promise<atualizacao.Estado>;
+
+export function ExcluirTipoPadrao(arg1:string):Promise<void>;
 
 export function GetConfig():Promise<models.Config>;
 
 export function GetQueue():Promise<Array<etl.QueueItem>>;
 
 export function GetQueueActivity(arg1:string):Promise<etl.InstantaneoAtividade>;
+
+export function GetTiposConhecidos():Promise<tipos.Visao>;
 
 export function GetVersao():Promise<string>;
 
@@ -63,6 +70,8 @@ export function RemoveQueueItem(arg1:string):Promise<void>;
 export function ReprocessQueueItem(arg1:string,arg2:string,arg3:string,arg4:boolean):Promise<void>;
 
 export function ResumeQueue():Promise<void>;
+
+export function SalvarTipoPadrao(arg1:string):Promise<void>;
 
 export function SaveConfig(arg1:models.Config):Promise<void>;
 

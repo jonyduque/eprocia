@@ -23,6 +23,7 @@ import (
 	"eprocia/internal/models"
 	"eprocia/internal/registro"
 	"eprocia/internal/saida"
+	"eprocia/internal/tipos"
 	"eprocia/internal/watchdog"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
@@ -93,6 +94,15 @@ type App struct {
 	apagarAnterior func(pasta string) error
 	sinalUmaVez    sync.Once
 	limpezaUmaVez  sync.Once
+
+	// Catálogo de tipos (app_tipos.go). tipos nasce em iniciarTipos e não muda
+	// depois; tiposMu protege tiposAdiado (processo novo da atualização à
+	// espera do antigo: o gravador só nasce depois). tiposArquivo vazio: sem
+	// pasta de dados, o catálogo fica só em memória.
+	tiposMu      sync.Mutex
+	tipos        *tipos.Catalogo
+	tiposArquivo string
+	tiposAdiado  bool
 
 	// Histórico da fila (app_historico.go). historicoMu protege historico,
 	// historicoAdiado e historicoProtegido. historicoAdiado: processo novo da
@@ -245,6 +255,12 @@ func (a *App) shutdown(ctx context.Context) {
 	if a.queue != nil {
 		a.queue.Shutdown()
 	}
+	// Depois da fila: nenhum item registra tipo depois do Fechar.
+	if a.tipos != nil {
+		if err := a.tipos.Fechar(); err != nil {
+			slog.Warn("não foi possível gravar o catálogo de tipos", "erro", err)
+		}
+	}
 	if a.fecharTelemetria != nil {
 		a.fecharTelemetria()
 	}
@@ -351,6 +367,8 @@ const (
 func (a *App) SaveConfig(cfg *models.Config) error {
 	a.gravarMu.Lock()
 	defer a.gravarMu.Unlock()
+	// Caixa e repetidos: o código digitado ("extr") omite já nesta sessão.
+	cfg.OmitirTipos = config.NormalizarTipos(cfg.OmitirTipos)
 	atual := a.configAtual()
 	autoAnterior := atual != nil && atual.AutoStart
 	historicoAnterior := atual != nil && atual.GuardarHistorico
