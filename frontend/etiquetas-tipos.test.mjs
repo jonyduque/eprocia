@@ -285,8 +285,9 @@ test('D9 e campo: a frase do corte entra no anúncio do "omitido"', () => {
   const ad = corpo(s, 'async function adicionar(');
   assert.match(ad, /gravarOmitir\(\[\.\.\.\(config\.omitir_tipos \?\? \[\]\), codigo\], fraseComCorte\(anuncioOmitido\(codigo\), corte\)\)/);
   // Código novo: o campo só é limpo depois do gravarOmitir que deu certo.
-  const fim = ad.slice(ad.indexOf('if (!ok) return;'));
-  assert.ok(fim.length > 0 && ad.lastIndexOf("texto = ''") > ad.indexOf('if (!ok) return;'));
+  const i = ad.indexOf('if (!ok) return;');
+  assert.ok(i > 0, 'adicionar sem "if (!ok) return;"');
+  assert.ok(ad.lastIndexOf("texto = ''") > i, "o campo é limpo antes de conferir o gravarOmitir");
 });
 
 test('ARIA só a permitida (R5.4.1)', () => {

@@ -339,11 +339,13 @@ test('executarAcao: na falha, estado de antes e foco no clicado', async () => {
   assert.equal(tipoEtiqueta(r.etiqueta), 'visto');
 
   b = bindingsFalsos({ falhar: true });
-  await assert.doesNotReject(
-    executarAcao(et('INIC', false, 1, '2026-12-28'), 'excluir', { protegido: false, omitir: [], ...b, EsquecerTipo: async () => { throw new Error('Não foi possível esquecer o tipo.'); } }),
-  );
-  r = await executarAcao(et('INIC', false, 1, '2026-12-28'), 'excluir', { protegido: false, omitir: [], ...b, EsquecerTipo: async () => { throw new Error('Não foi possível esquecer o tipo.'); } });
+  const visto = et('INIC', false, 1, '2026-12-28');
+  const p = executarAcao(visto, 'excluir', { protegido: false, omitir: [], ...b, EsquecerTipo: async () => { throw new Error('Não foi possível esquecer o tipo.'); } });
+  await assert.doesNotReject(p);
+  r = await p;
   assert.equal(r.erro, 'Não foi possível esquecer o tipo.');
+  assert.deepEqual(r.etiqueta, visto);
+  assert.equal(r.foco, 'clicado');
 
   b = bindingsFalsos({ gravarOk: false });
   r = await executarAcao(et('ZZZ', false), 'excluir', { protegido: false, omitir: ['ZZZ'], ...b });

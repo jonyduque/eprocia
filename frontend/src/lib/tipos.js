@@ -33,7 +33,8 @@ export function cortouDigitos(texto) {
   return DIGITOS_FIM.test(String(texto ?? '').trim());
 }
 
-// Recebe o código já normalizado. O limite conta code points, como o
+// Recebe o código já normalizado por normalizarCodigo (R5.3.2); não normaliza
+// de novo. O limite conta code points, como o
 // utf8.RuneCountInString do Go.
 export function codigoValido(c) {
   return typeof c === 'string' && c !== '' && [...c].length <= MAX_CODIGO;
@@ -273,7 +274,7 @@ export function criarAberturas() {
       return ultima;
     },
     vale(n) {
-      return n === ultima && n > 0;
+      return n === ultima;
     },
   };
 }
