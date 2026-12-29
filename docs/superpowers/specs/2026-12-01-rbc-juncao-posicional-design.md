@@ -352,7 +352,7 @@ A regra da RBc passa a ser a variante `combinada` do medidor da etapa 1 (`juntar
 
 1. **Campo pela geometria.** O campo de `L` são todas as palavras do tsv atribuídas a `L` (3.5), na ordem do tsv. Não precisam ser contíguas nem estar numa só linha do tsv. Os itens 2 e 3 de 3.6 deixam de valer. Os itens 1 (não vazio) e 4 (pelo menos uma ficha) continuam.
 2. **Pares.** As três etapas de 3.7 (igual, dobra, dígito trocado) continuam, na mesma ordem e com o mesmo consumo. Depois delas vem uma quarta, o **par aproximado**: o pedaço do OCR tem 4 runas ou mais, nenhum dos dois lados tem dígito, e a distância de edição (Levenshtein por runa, sobre os pedaços já normalizados) é no máximo 1, ou no máximo 2 quando o pedaço nativo tem 7 runas ou mais. Pedaço com dígito só faz par pelas etapas de 3.7: `50012345` contra `5001234` não faz par aproximado. Pedaço de 3 runas (`azo` contra `prazo`) também não.
-3. **Troca com sobra.** O campo é trocado mesmo com pedaço do OCR sem par. Os pedaços sem par (as sequências de letras e dígitos do campo, em NFC, como estavam no OCR) ficam logo depois da linha nativa, na mesma linha, separados por espaço. Um campo sem nenhum par também é trocado: a linha nativa entra e o OCR do campo fica como sobra. A pontuação do campo sai junto com as palavras; ela não é pedaço.
+3. **Troca com sobra.** O campo é trocado mesmo com pedaço do OCR sem par. Os pedaços sem par (as sequências de letras e dígitos do campo, em NFC, como estavam no OCR) ficam logo depois da linha nativa, na mesma linha, separados por espaço. Um campo sem nenhum par também é trocado: a linha nativa entra e o OCR do campo fica como sobra. O que não é letra nem dígito (pontuação, `%`, `§`, `$` e outros símbolos) sai com as palavras do campo; não é pedaço.
 4. **Lugar da troca.** A linha nativa (e as sobras) entram no lugar da primeira palavra do campo. As outras palavras do campo saem das suas linhas do OCR. Uma linha do OCR que fica sem nenhuma palavra sai do texto. Com campo contíguo numa linha só, isso é a troca de 3.9.1.
 
 "Conservador" (3.7) passa a querer dizer: nenhum pedaço do OCR sai sem par, contando o par aproximado como par. O pedaço sem par fica na saída.
@@ -379,6 +379,6 @@ Combinada, também: 599 linhas trocadas, 129 páginas em que agiu, 91 pares apro
 ### 11.5 Riscos novos
 
 - **Par aproximado entre palavras diferentes.** `prazo` e `praza` fazem par; o nativo prevalece. A medição conta esses pares.
-- **Sobra.** O pedaço do OCR sem par fica na saída depois da linha nativa, sem a pontuação. É repetição possível, não perda.
+- **Sobra.** O pedaço do OCR sem par fica na saída depois da linha nativa, sem o que não é letra nem dígito. É repetição possível, não perda.
 - **Campo pela geometria.** Uma palavra de outra linha do tsv atribuída a `L` sai do lugar dela e, se não tiver par, vai para depois da linha nativa.
 
