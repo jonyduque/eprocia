@@ -326,7 +326,14 @@ var gerarSaida = GerarSaida
 
 // Pipeline orchestrates the entire extraction process. It emits no Wails
 // events: progress reaches the frontend through the Queue.
-type Pipeline struct{}
+type Pipeline struct {
+	// AoVerTipos recebe os códigos de tipo dos documentos do item, distintos e
+	// em ordem alfabética, inclusive os omitidos. É chamado na goroutine do
+	// item, uma vez por execução e só quando há algum código, antes da
+	// pré-contagem. PDF avulso e nome sem "Evento N - " não entram. O App o
+	// define antes de a fila processar; nil não registra nada.
+	AoVerTipos func(codigos []string)
+}
 
 // NewPipeline creates a new Pipeline instance.
 func NewPipeline() *Pipeline {
@@ -481,6 +488,13 @@ func (p *Pipeline) processarEntrada(ctx context.Context, lg *slog.Logger, e Entr
 	for i, f := range files {
 		if !f.Avulso {
 			tiposOmitidos[i] = tipoOmitido(cfg, f.DocName)
+		}
+	}
+	// O catálogo de tipos registra os códigos do item, omitidos inclusive, uma
+	// vez por execução e antes da pré-contagem.
+	if p.AoVerTipos != nil {
+		if c := codigosVistos(files); len(c) > 0 {
+			p.AoVerTipos(c)
 		}
 	}
 
