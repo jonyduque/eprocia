@@ -550,3 +550,65 @@ func TestTipos_FecharEsperaEscritaEmCurso(t *testing.T) {
 		t.Errorf("SalvarPadrao depois do Fechar = %v; want ErrSemGravador", err)
 	}
 }
+
+// TestTipos_FecharEsperaRenamePreso: o mesmo, com a escrita presa no rename,
+// já dentro de escritaMu.
+func TestTipos_FecharEsperaRenamePreso(t *testing.T) {
+	prepararGravacao(t)
+	c, arq := novoComGravador(t, Dados{Padrao: []string{}}, Opcoes{Atraso: time.Minute})
+	r := prenderRename(t, false)
+	salvar := emGoroutine(func() error { return c.SalvarPadrao("EXTR") })
+	r.esperarChegada(t)
+	fechar := emGoroutine(c.Fechar)
+	naoVoltou(t, fechar, "Fechar, com o rename preso,")
+	r.liberar()
+	if err := receber(t, salvar); err != nil {
+		t.Fatalf("SalvarPadrao = %v; want nil", err)
+	}
+	if err := receber(t, fechar); err != nil {
+		t.Fatalf("Fechar = %v; want nil", err)
+	}
+	if d := carregarOK(t, arq); !slices.Contains(d.Padrao, "EXTR") {
+		t.Errorf("padrao = %v; want com EXTR", d.Padrao)
+	}
+}
+
+// TestTipos_ReabrirDuranteFechar: um Reabrir com o Fechar ainda esperando
+// deixa começar escrita nova; o Fechar espera também por ela, e nada entra
+// em pânico.
+func TestTipos_ReabrirDuranteFechar(t *testing.T) {
+	prepararGravacao(t)
+	c, arq := novoComGravador(t, Dados{Padrao: []string{}}, Opcoes{Atraso: time.Minute})
+	p := segurarEscritas(t, 2)
+	s1 := emGoroutine(func() error { return c.SalvarPadrao("AAA") })
+	p.esperarChegada(t)
+	fechar := emGoroutine(c.Fechar)
+	if !esperarAte(t, prazoTeste, func() bool {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		return c.fechado
+	}) {
+		t.Fatal("o catálogo não fechou")
+	}
+	if err := c.Reabrir(); err != nil {
+		t.Fatal(err)
+	}
+	s2 := emGoroutine(func() error { return c.SalvarPadrao("BBB") })
+	p.esperarChegada(t)
+	p.liberar(0)
+	if err := receber(t, s1); err != nil {
+		t.Fatalf("primeiro SalvarPadrao = %v; want nil", err)
+	}
+	naoVoltou(t, fechar, "Fechar, com a escrita começada depois do Reabrir,")
+	p.liberar(1)
+	if err := receber(t, s2); err != nil {
+		t.Fatalf("segundo SalvarPadrao = %v; want nil", err)
+	}
+	if err := receber(t, fechar); err != nil {
+		t.Fatalf("Fechar = %v; want nil", err)
+	}
+	d := carregarOK(t, arq)
+	if !slices.Contains(d.Padrao, "AAA") || !slices.Contains(d.Padrao, "BBB") {
+		t.Errorf("padrao = %v; want com AAA e BBB", d.Padrao)
+	}
+}

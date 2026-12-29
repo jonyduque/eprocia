@@ -197,6 +197,17 @@ func (g *Gravador) escreverLocked(a arquivoGravado) error {
 	return nil
 }
 
+// terminarEscrita desconta uma escrita em curso e acorda o Fechar quando não
+// sobra nenhuma. Chamar sem c.mu.
+func (c *Catalogo) terminarEscrita() {
+	c.mu.Lock()
+	c.escrevendo--
+	if c.escrevendo == 0 {
+		c.fimEscrita.Broadcast()
+	}
+	c.mu.Unlock()
+}
+
 // erroSemCaminho tira os caminhos de um erro de arquivo antes do log: a pasta
 // de dados tem o nome do usuário do Windows.
 func erroSemCaminho(err error) error {
@@ -272,9 +283,9 @@ func (c *Catalogo) disparar() {
 	}
 	copia, ger, g := c.copiaLocked(), c.geracao, c.gravador
 	c.sujo = false
-	c.escrevendo.Add(1)
+	c.escrevendo++
 	c.mu.Unlock()
-	defer c.escrevendo.Done()
+	defer c.terminarEscrita()
 	if err := g.gravar(copia, ger, false); err != nil {
 		slog.Warn("não foi possível gravar o catálogo de tipos", "erro", erroSemCaminho(err))
 		c.mu.Lock()
@@ -316,9 +327,9 @@ func (c *Catalogo) gravarAgora(desfazer func() bool) error {
 	copia, ger, g := c.copiaLocked(), c.geracao, c.gravador
 	c.sujo = false
 	g.marcarPendente(ger)
-	c.escrevendo.Add(1)
+	c.escrevendo++
 	c.mu.Unlock()
-	defer c.escrevendo.Done()
+	defer c.terminarEscrita()
 	err := g.gravar(copia, ger, true)
 	if err != nil {
 		c.mu.Lock()
@@ -432,10 +443,9 @@ func (c *Catalogo) Fechar() error {
 	}
 	c.fechado = true
 	c.pararTimerLocked()
-	c.mu.Unlock()
-	c.escrevendo.Wait()
-
-	c.mu.Lock()
+	for c.escrevendo > 0 {
+		c.fimEscrita.Wait()
+	}
 	if c.gravador == nil || c.protegido || c.soMemoria || !c.sujo {
 		c.mu.Unlock()
 		return nil

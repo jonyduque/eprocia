@@ -46,12 +46,16 @@ type Catalogo struct {
 	atraso    time.Duration
 
 	// Gravação (gravador.go). sujo: a memória tem mudança que não foi ao
-	// disco. escrevendo conta as escritas em curso, que o Fechar espera.
+	// disco. escrevendo conta as escritas em curso, sob mu, e o Fechar espera
+	// chegar a zero em fimEscrita. Contador e não WaitGroup: um Reabrir
+	// durante o Fechar pode começar escrita nova com o Fechar ainda
+	// esperando, o que no WaitGroup é Add concorrente com Wait.
 	gravador   *Gravador
 	fechado    bool
 	sujo       bool
 	timer      *time.Timer
-	escrevendo sync.WaitGroup
+	escrevendo int
+	fimEscrita *sync.Cond
 
 	// Gerações (gravador.go). geracao sobe a cada mudança de memória;
 	// mudPadrao e mudVisto guardam, por código, a geração da última operação
@@ -76,6 +80,7 @@ func NovoCatalogo(d Dados, o Opcoes) *Catalogo {
 		mudPadrao: map[string]uint64{},
 		mudVisto:  map[string]uint64{},
 	}
+	c.fimEscrita = sync.NewCond(&c.mu)
 	if c.agora == nil {
 		c.agora = time.Now
 	}
