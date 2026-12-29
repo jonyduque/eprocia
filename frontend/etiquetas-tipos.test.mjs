@@ -239,11 +239,23 @@ test('campo "Outro código" e Adicionar', () => {
   const botao = m.slice(m.lastIndexOf('<button', i), i);
   assert.match(botao, /<Icone icone=\{Plus\} tamanho=\{12\} \/>/);
   const ad = corpo(script(etiquetas), 'async function adicionar(');
-  assert.match(ad, /motivoInvalido\(/);
-  assert.match(ad, /normalizarCodigo\(/);
-  assert.match(ad, /cortouDigitos\(/);
+  assert.match(ad, /entradaOutroCodigo\(texto, lista, config\.omitir_tipos\)/);
   assert.match(ad, /gravarOmitir\(/);
   assert.match(ad, /recarregarConfig\(\)/);
+});
+
+test('D9: "Outro código" já presente ativa a etiqueta existente, sem duplicar', () => {
+  const ad = corpo(script(etiquetas), 'async function adicionar(');
+  const i = ad.indexOf("if (entrada.acao === 'existente') {");
+  assert.ok(i >= 0, 'ramo do existente');
+  const ramo = corpo(ad.slice(i), "if (entrada.acao === 'existente')");
+  // Vai antes da gravação, termina com return e não grava OmitirTipos por conta própria.
+  assert.ok(i < ad.indexOf('gravarOmitir('), 'existente depois do gravarOmitir');
+  assert.match(ramo, /return;\s*\}$/);
+  assert.doesNotMatch(ramo, /gravarOmitir\(|lista = \[/);
+  assert.match(ramo, /porAVista\(existente\.codigo\)/);
+  assert.match(ramo, /if \(entrada\.ativar\) await acionar\(existente, 'alternar'/);
+  assert.match(ramo, /else botaoDe\(existente\.codigo, 'codigo'\)\?\.focus\(\)/);
 });
 
 test('ARIA só a permitida (R5.4.1)', () => {

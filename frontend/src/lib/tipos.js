@@ -10,6 +10,7 @@ import {
   anuncioExcluidoDaLista,
   anuncioEsquecido,
   anuncioRemovido,
+  textoCodigoCortado,
 } from './textos.js';
 
 export const ETIQUETAS_A_VISTA = 8;
@@ -239,4 +240,18 @@ export async function executarAcao(et, acao, deps) {
     return falhou(textoErro(e));
   }
   return { ok: true, erro: null, ...depoisDaAcao(et, efeito, ativo), frase: chamada[1](et.codigo) };
+}
+
+// O que fazer com o texto do campo "Outro código". acao: 'invalido' (com o
+// motivo), 'novo' (grava o código, que entra ativo no fim) ou 'existente' (D9:
+// o código já está na lista, por toUpperCase; não duplica, ativa a etiqueta se
+// estiver inativa e põe o foco nela). corte: a frase do corte de dígitos, ou ''.
+export function entradaOutroCodigo(texto, lista, omitir) {
+  const motivo = motivoInvalido(texto);
+  if (motivo) return { acao: 'invalido', motivo };
+  const codigo = normalizarCodigo(texto);
+  const corte = cortouDigitos(texto) ? textoCodigoCortado(String(texto).trim(), codigo) : '';
+  const existente = (lista || []).find((et) => mesmoCodigo(et.codigo, codigo));
+  if (!existente) return { acao: 'novo', codigo, corte };
+  return { acao: 'existente', codigo: existente.codigo, ativar: !ehAtivo(existente.codigo, omitir), corte };
 }

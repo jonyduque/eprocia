@@ -12,7 +12,6 @@
   import {
     aVista,
     acrescentarNovos,
-    cortouDigitos,
     criarTrava,
     criarVisibilidade,
     descricaoEtiqueta,
@@ -21,9 +20,8 @@
     focoAoSumir,
     iconesDaEtiqueta,
     juntarTipos,
-    mesmoCodigo,
-    motivoInvalido,
-    normalizarCodigo
+    entradaOutroCodigo,
+    mesmoCodigo
   } from '../lib/tipos.js';
   import {
     DICA_CATALOGO_PROTEGIDO,
@@ -34,7 +32,6 @@
     rotuloOmitir,
     rotuloRemover,
     rotuloSalvarPadrao,
-    textoCodigoCortado,
     textoVerTodos
   } from '../lib/textos.js';
   import { EsquecerTipo, ExcluirTipoPadrao, GetTiposConhecidos, SalvarTipoPadrao } from '../wailsjs/go/main/App.js';
@@ -178,29 +175,24 @@
 
   async function adicionar() {
     if (adicionando) return;
-    const motivo = motivoInvalido(texto);
-    if (motivo) {
-      erroCampo = motivo;
+    const entrada = entradaOutroCodigo(texto, lista, config.omitir_tipos);
+    if (entrada.acao === 'invalido') {
+      erroCampo = entrada.motivo;
       fraseCorte = '';
       return;
     }
-    const codigo = normalizarCodigo(texto);
-    const corte = cortouDigitos(texto) ? textoCodigoCortado(texto.trim(), codigo) : '';
+    const { codigo, corte } = entrada;
     adicionando = true;
     try {
       // D9: já na lista, ativa a existente (se preciso) em vez de repetir.
-      const existente = lista.find((et) => mesmoCodigo(et.codigo, codigo));
-      if (existente) {
+      if (entrada.acao === 'existente') {
+        const existente = lista.find((et) => mesmoCodigo(et.codigo, codigo));
         porAVista(existente.codigo);
         texto = '';
         fraseCorte = corte;
-        if (!ehAtivo(existente.codigo, config.omitir_tipos)) {
-          await tick();
-          await acionar(existente, 'alternar', botaoDe(existente.codigo, 'codigo'));
-        } else {
-          await tick();
-          botaoDe(existente.codigo, 'codigo')?.focus();
-        }
+        await tick();
+        if (entrada.ativar) await acionar(existente, 'alternar', botaoDe(existente.codigo, 'codigo'));
+        else botaoDe(existente.codigo, 'codigo')?.focus();
         return;
       }
       const frase = corte ? `${anuncioOmitido(codigo)}. ${corte}` : anuncioOmitido(codigo);

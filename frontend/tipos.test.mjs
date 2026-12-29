@@ -26,6 +26,7 @@ import {
   criarTrava,
   criarVisibilidade,
   executarAcao,
+  entradaOutroCodigo,
 } from './src/lib/tipos.js';
 import {
   TIPOS,
@@ -417,4 +418,24 @@ test('DICA_CATALOGO_PROTEGIDO igual a msgCatalogoProtegido do Go', () => {
   const m = fonte.match(/msgCatalogoProtegido\s*=\s*"([^"]+)"/);
   assert.ok(m, 'msgCatalogoProtegido em app_tipos.go');
   assert.equal(DICA_CATALOGO_PROTEGIDO, m[1]);
+});
+
+test('entradaOutroCodigo: inválido, novo e já presente (D9)', () => {
+  const lista = [
+    { codigo: 'COMP', padrao: true, vezes: 0, visto_em: '' },
+    { codigo: 'EXTR', padrao: false, vezes: 2, visto_em: '2026-12-28' },
+  ];
+  const omitir = ['EXTR'];
+  assert.deepEqual(entradaOutroCodigo('123', lista, omitir), { acao: 'invalido', motivo: TIPOS.erroVazio });
+  assert.deepEqual(entradaOutroCodigo('A'.repeat(256), lista, omitir), { acao: 'invalido', motivo: TIPOS.erroLongo });
+  // Fora da lista: entra como veio (sem mudar a caixa), com a frase do corte quando cortou dígitos.
+  assert.deepEqual(entradaOutroCodigo(' pet2 ', lista, omitir), {
+    acao: 'novo', codigo: 'pet', corte: textoCodigoCortado('pet2', 'pet'),
+  });
+  assert.deepEqual(entradaOutroCodigo('DECL', lista, omitir), { acao: 'novo', codigo: 'DECL', corte: '' });
+  // Já presente por toUpperCase: não duplica; inativa é ativada, ativa só recebe o foco.
+  assert.deepEqual(entradaOutroCodigo('comp', lista, omitir), { acao: 'existente', codigo: 'COMP', ativar: true, corte: '' });
+  assert.deepEqual(entradaOutroCodigo('extr2', lista, omitir), {
+    acao: 'existente', codigo: 'EXTR', ativar: false, corte: textoCodigoCortado('extr2', 'extr'),
+  });
 });
