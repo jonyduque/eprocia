@@ -194,7 +194,7 @@ describe('estados visuais', () => {
       for (const m of texto.matchAll(/\d{7}-\d{2}\.\d{4}\.\d\.\d{2}\.\d{4}/g)) {
         assert.match(m[0], /^5000000-00\.2026\.4\.00\./, `número de processo não fictício: ${m[0]}`);
       }
-      assert.doesNotMatch(texto, /Users\\\\[a-z]+\\\\/i, 'caminho de usuário real');
+      assert.doesNotMatch(texto, /Users(\\\\|\/)[^\\\/"]+(\\\\|\/)/i, 'caminho de usuário real');
     });
   }
 
