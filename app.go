@@ -95,8 +95,9 @@ type App struct {
 	sinalUmaVez    sync.Once
 	limpezaUmaVez  sync.Once
 
-	// Catálogo de tipos (app_tipos.go). tipos nasce em iniciarTipos e não muda
-	// depois; tiposMu protege tiposAdiado (processo novo da atualização à
+	// Catálogo de tipos (app_tipos.go). tipos é escrito uma vez, em
+	// iniciarTipos no startup, antes de qualquer leitor, e é lido sem lock;
+	// tiposMu protege só tiposAdiado (processo novo da atualização à
 	// espera do antigo: o gravador só nasce depois). tiposArquivo vazio: sem
 	// pasta de dados, o catálogo fica só em memória.
 	tiposMu      sync.Mutex

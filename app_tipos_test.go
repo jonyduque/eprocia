@@ -308,6 +308,9 @@ func TestTipos_ShutdownGravaPendente(t *testing.T) {
 }
 
 func TestTipos_SemPastaDados(t *testing.T) {
+	appData, cwd := t.TempDir(), t.TempDir()
+	t.Setenv("APPDATA", appData)
+	t.Chdir(cwd)
 	a := NewApp()
 	a.pipeline = etl.NewPipeline()
 	a.iniciarTipos()
@@ -326,8 +329,18 @@ func TestTipos_SemPastaDados(t *testing.T) {
 	if !ok || !tp.Padrao {
 		t.Errorf("EXTR = %+v, %v; quer na lista padrão", tp, ok)
 	}
-	if _, err := os.Stat("tipos.json"); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("tipos.json criado na pasta atual: %v", err)
+	// Fechar grava o que estiver pendente: depois dele, nenhum tipos* pode
+	// existir no %APPDATA% nem na pasta atual (só memória, sem gravador).
+	if err := a.tipos.Fechar(); err != nil {
+		t.Fatalf("Fechar só em memória = %v", err)
+	}
+	for _, raiz := range []string{appData, cwd} {
+		_ = filepath.WalkDir(raiz, func(p string, d os.DirEntry, err error) error {
+			if err == nil && strings.HasPrefix(d.Name(), "tipos") {
+				t.Errorf("arquivo do catálogo gravado sem pasta de dados: %s", p)
+			}
+			return nil
+		})
 	}
 }
 

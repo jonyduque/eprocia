@@ -52,8 +52,11 @@ func (a *App) iniciarTipos() {
 		}
 		cat = tipos.NovoCatalogo(d, tipos.Opcoes{Protegido: protegido})
 	}
-	a.tiposMu.Lock()
+	// tipos é escrito só aqui, no startup, antes de qualquer leitor (bindings,
+	// gancho do pipeline, atualização); por isso é lido sem lock. tiposMu
+	// guarda só tiposAdiado e a ligação do gravador.
 	a.tipos = cat
+	a.tiposMu.Lock()
 	if arquivo != "" {
 		if a.apos == 0 {
 			cat.LigarGravador(tipos.NovoGravador(arquivo))
@@ -82,9 +85,19 @@ func (a *App) aoVerTipos(codigos []string) {
 // startup, a semente.
 func (a *App) GetTiposConhecidos() tipos.Visao {
 	if a.tipos == nil {
-		return tipos.NovoCatalogo(tipos.Dados{Padrao: slices.Clone(tipos.Semente)}, tipos.Opcoes{SoMemoria: true}).Listar()
+		return visaoSemente()
 	}
 	return a.tipos.Listar()
+}
+
+// visaoSemente é a Visao da semente sem montar um Catalogo: só a lista padrão,
+// já em ordem alfabética (tipos.Semente é ordenada), sem vistos.
+func visaoSemente() tipos.Visao {
+	ts := make([]tipos.Tipo, len(tipos.Semente))
+	for i, c := range tipos.Semente {
+		ts[i] = tipos.Tipo{Codigo: c, Padrao: true}
+	}
+	return tipos.Visao{Tipos: ts}
 }
 
 // SalvarTipoPadrao põe o código na lista padrão e grava na hora.
@@ -164,7 +177,9 @@ func (g gravadoresTroca) Fechar() error  { return fecharTodos(g.partes()) }
 func (g gravadoresTroca) Reabrir() error { return reabrirTodos(g.partes()) }
 
 // fecharTodos chama Fechar de cada um, na ordem, mesmo que um anterior
-// devolva erro; o erro vai ao log e a troca segue (nil).
+// devolva erro; o erro vai ao log e a troca segue (nil). Os adaptadores de
+// hoje (historicoAtualizacao, tiposAtualizacao) já registram a falha no log e
+// devolvem nil: o laço de erro serve para um gravador futuro que devolva erro.
 func fecharTodos(gs []atualizacao.Gravador) error {
 	for _, g := range gs {
 		if err := g.Fechar(); err != nil {

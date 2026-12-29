@@ -43,11 +43,11 @@ func lerTabelaCodigos(t *testing.T) []casoCodigo {
 
 func TestCodigos_TabelaComum(t *testing.T) {
 	for _, c := range lerTabelaCodigos(t) {
-		nome := strconv.Quote(c.Entrada)
+		nome := []rune(strconv.Quote(c.Entrada))
 		if len(nome) > 40 {
 			nome = nome[:40]
 		}
-		t.Run(nome, func(t *testing.T) {
+		t.Run(string(nome), func(t *testing.T) {
 			if got := NormalizarCodigo(c.Entrada); got != c.Go {
 				t.Errorf("NormalizarCodigo(%q) = %q, quer %q", c.Entrada, got, c.Go)
 			}
@@ -107,26 +107,28 @@ func TestSemente(t *testing.T) {
 	}
 }
 
+var (
+	prefixoEventoLocal = regexp.MustCompile(`(?i)^evento\s+\d+\s*-\s*`)
+	digitosFimLocal    = regexp.MustCompile(`\d+$`)
+)
+
 // tipoDocumentoLocal espelha a regra de tipoDocumento em
 // internal/etl/formatter.go:55-60 (o pacote tipos não importa etl).
 func tipoDocumentoLocal(docName string) string {
-	prefixo := regexp.MustCompile(`(?i)^evento\s+\d+\s*-\s*`)
-	digitos := regexp.MustCompile(`\d+$`)
 	base := strings.TrimSuffix(docName, filepath.Ext(docName))
-	base = prefixo.ReplaceAllString(base, "")
-	base = digitos.ReplaceAllString(strings.TrimSpace(base), "")
+	base = prefixoEventoLocal.ReplaceAllString(base, "")
+	base = digitosFimLocal.ReplaceAllString(strings.TrimSpace(base), "")
 	return strings.ToUpper(strings.TrimRight(base, " -_."))
 }
 
 func TestNormalizar_IgualTipoDocumento(t *testing.T) {
-	prefixo := regexp.MustCompile(`(?i)^evento\s+\d+\s*-\s*`)
 	for _, nome := range []string{
 		"Evento 3 - EXTR2.pdf",
 		"Evento 1 - EXTR2-.pdf",
 		"Evento 4 - Contrato de Fulano.pdf",
 	} {
 		semExt := strings.TrimSuffix(nome, filepath.Ext(nome))
-		semPrefixo := prefixo.ReplaceAllString(semExt, "")
+		semPrefixo := prefixoEventoLocal.ReplaceAllString(semExt, "")
 		quer := tipoDocumentoLocal(nome)
 		if got := NormalizarCodigo(semPrefixo); got != quer {
 			t.Errorf("NormalizarCodigo(%q) = %q, tipoDocumento(%q) = %q", semPrefixo, got, nome, quer)
