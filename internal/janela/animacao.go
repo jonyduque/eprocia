@@ -197,12 +197,18 @@ func (a *Animador) seguir(cancelar chan struct{}) bool {
 // Cancelar interrompe a animação em curso e espera a janela ser reposta.
 // Sem animação, volta na hora; com Ocultar ainda antes da rampa (numa
 // chamada Win32 que pode estar travada), marca o cancelamento e volta sem
-// esperar: Ocultar repõe a janela sozinho quando a chamada voltar.
+// esperar: Ocultar repõe a janela sozinho quando a chamada voltar. Nesse
+// caso o Repor roda depois que Cancelar voltou, junto do WindowShow de Show.
+// Esse caminho só repõe: nunca pode chamar Ocultar (WindowHide), ou a
+// janela que Show acabou de abrir sumiria.
 func (a *Animador) Cancelar() { a.parar(false) }
 
 // Encerrar marca o Animador como fechado e cancela o que estiver rodando.
 // App.Quit chama antes do runtime.Quit: um Hide que passou da conferência
 // de saindo não começa rampa nem oculta a janela que está sendo destruída.
+// Como em Cancelar, com Ocultar antes da rampa o Repor pode rodar depois
+// que Encerrar voltou, já depois do runtime.Quit; esse caminho nunca pode
+// chamar Ocultar (WindowHide).
 func (a *Animador) Encerrar() { a.parar(true) }
 
 func (a *Animador) parar(fechar bool) {

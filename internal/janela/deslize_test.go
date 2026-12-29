@@ -45,6 +45,11 @@ func TestNormalEmTela(t *testing.T) {
 	if got, want := NormalEmTela(normal, monitor, trabalho), (Retangulo{100, 32, 1100, 732}); got != want {
 		t.Fatalf("NormalEmTela = %+v, esperado %+v", got, want)
 	}
+	// Barra de 48 px em cima: o Topo anda 48.
+	emCima := Retangulo{Esquerda: 1920, Topo: 48, Direita: 3840, Base: 1080}
+	if got, want := NormalEmTela(normal, monitor, emCima), (Retangulo{52, 80, 1052, 780}); got != want {
+		t.Fatalf("barra em cima: NormalEmTela = %+v, esperado %+v", got, want)
+	}
 	// Barra embaixo: nada muda.
 	if got := NormalEmTela(normal, monitor, Retangulo{1920, 0, 3840, 1040}); got != normal {
 		t.Fatalf("barra embaixo mudou o retângulo: %+v", got)
