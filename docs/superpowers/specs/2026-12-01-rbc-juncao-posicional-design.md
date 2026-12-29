@@ -361,7 +361,7 @@ A regra da RBc passa a ser a variante `combinada` do medidor da etapa 1 (`juntar
 
 Os cinco obrigatórios de 8.3 continuam. Muda só o item 2: **palavras do OCR tiradas sem par = 0, com o par aproximado contado como par**. O oráculo de 7.3 (P2) e a chave `aceite.palavras_ocr_tiradas_sem_par` do medidor aceitam o par aproximado pela regra de 11.2.2, refeita por conta própria. Os pares aproximados saem numa chave própria, `rbc.pares_aproximados`, e os pedaços mantidos como sobra em `rbc.pedacos_mantidos`. O item 1 (fichas nativas perdidas = 0, sem tolerância, e nenhuma linha que a R100m insere fora da saída) não muda.
 
-O medidor ganha uma conferência: em cada página avaliada, a saída da RBc de produção é igual à de `var.combinada` (`var.conferencia_combinada_divergente`; qualquer divergência reprova a rodada).
+O medidor ganha uma conferência: em cada página avaliada, a saída da RBc de produção é igual à de `var.combinada` (`var.conferencia_combinada_divergente`; qualquer divergência reprova a rodada). Ela substitui `var.conferencia_base_divergente`, que comparava a variante sem opção com a produção: a produção deixou de ser a regra de 3.6/3.7. A variante sem opção continua presa aos casos de 7.3 por teste. As outras chaves `var.*` não mudam de definição; `var.*.palavras_ocr_tiradas_sem_par` segue pelo oráculo estrito, como na etapa 1, e `var.*.paginas_saida_diferente_rbc` passa a comparar com a combinada.
 
 ### 11.4 Números medidos (etapa 1, só contagens, `.orquestracao/rbc/medicao/etapa1-variantes.txt`)
 
