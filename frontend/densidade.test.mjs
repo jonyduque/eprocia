@@ -137,7 +137,7 @@ test('Configurações em quatro blocos rotulados: Monitoramento, Processamento, 
   assert.deepEqual(blocos, ['Monitoramento', 'Processamento', 'Sistema', 'Atualizações']);
   rotuloSecao(regra(estilo(settings), '.rotulo-grupo'), 'blocos');
   const ordem = ['Monitoramento', 'id="watchdog-toggle"', 'id="monitored-path"', 'Processamento',
-    'id="ocr-mode"', 'id="cleaning-level"', 'id="omitir-tipos"', 'Sistema', 'id="autostart-toggle"', 'data-bloco="atualizacoes"'];
+    'id="ocr-mode"', 'id="cleaning-level"', '<EtiquetasTipos', 'Sistema', 'id="autostart-toggle"', 'data-bloco="atualizacoes"'];
   const pos = ordem.map((o) => settings.indexOf(o));
   for (let i = 1; i < pos.length; i++) assert.ok(pos[i] > pos[i - 1], `${ordem[i]} fora de ordem`);
 });

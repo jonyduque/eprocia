@@ -12,7 +12,10 @@ const ler = (...p) => readFileSync(join(raiz, ...p), 'utf8');
 const arquivos = {
   App: ler('src', 'App.svelte'),
   ProcessList: ler('src', 'components', 'ProcessList.svelte'),
-  Settings: ler('src', 'components', 'Settings.svelte')
+  Settings: ler('src', 'components', 'Settings.svelte'),
+  EtiquetasTipos: existsSync(join(raiz, 'src', 'components', 'EtiquetasTipos.svelte'))
+    ? ler('src', 'components', 'EtiquetasTipos.svelte')
+    : ''
 };
 const caminhoIcone = join(raiz, 'src', 'components', 'Icone.svelte');
 const design = ler('..', 'DESIGN.md');
@@ -112,8 +115,7 @@ test('rótulos do painel com o ícone da configuração em 14px', () => {
   const s = arquivos.Settings;
   const rotulos = [
     ['watchdog-toggle', 'FolderSearch', 'folder-search'],
-    ['autostart-toggle', 'Power', 'power'],
-    ['omitir-tipos', 'EyeOff', 'eye-off']
+    ['autostart-toggle', 'Power', 'power']
   ];
   for (const [id, ic, arq] of rotulos) {
     importa(s, ic, arq);
@@ -129,6 +131,17 @@ test('rótulos do painel com o ícone da configuração em 14px', () => {
   assert.match(s.match(/<Segmentado\s+id="ocr-mode"[^>]*>/)[0], /icone=\{ScanText\}/);
   assert.match(s.match(/<Segmentado\s+id="cleaning-level"[^>]*>/)[0], /icone=\{Sparkles\}/);
   assert.match(estiloDe(s), /\.icone-rotulo\s*\{[^}]*color:\s*var\(--text-secondary\)/);
+});
+
+test('etiquetas de tipos: EyeOff de 14 px no rótulo e os ícones das etiquetas', () => {
+  const e = arquivos.EtiquetasTipos;
+  for (const [ic, arq] of [['EyeOff', 'eye-off'], ['BookmarkPlus', 'bookmark-plus'], ['X', 'x'], ['Plus', 'plus']]) {
+    importa(e, ic, arq);
+  }
+  const i = e.indexOf('<span id="rotulo-omitir"');
+  assert.ok(i >= 0, 'rotulo-omitir');
+  const rotulo = e.slice(i, e.indexOf('<Salvo', i));
+  assert.match(rotulo, /<Icone icone=\{EyeOff\} tamanho=\{14\}/, 'EyeOff fora do rótulo das etiquetas');
 });
 
 test('Segmentado mostra o ícone opcional na legenda', () => {

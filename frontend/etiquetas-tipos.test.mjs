@@ -1,0 +1,269 @@
+// Catálogo de tipos (F-AC-13): o componente EtiquetasTipos.svelte no lugar do
+// campo de texto "Omitir documentos dos tipos" (spec 2026-12-28, seção 5.2).
+// Rodar com: node --test frontend/etiquetas-tipos.test.mjs
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import * as textos from './src/lib/textos.js';
+
+const raiz = dirname(fileURLToPath(import.meta.url));
+const ler = (...p) => readFileSync(join(raiz, ...p), 'utf8').replace(/\r\n/g, '\n');
+const caminhoEtiquetas = join(raiz, 'src', 'components', 'EtiquetasTipos.svelte');
+const etiquetas = existsSync(caminhoEtiquetas) ? ler('src', 'components', 'EtiquetasTipos.svelte') : '';
+const settings = ler('src', 'components', 'Settings.svelte');
+const app = ler('src', 'App.svelte');
+
+function script(f) {
+  return f.slice(f.indexOf('<script>'), f.indexOf('</script>'));
+}
+
+function marcacao(f) {
+  const i = f.indexOf('</script>');
+  const fim = f.indexOf('<style>', i);
+  return f.slice(i + '</script>'.length, fim < 0 ? undefined : fim);
+}
+
+// A tag de abertura que contém a marca (do '<' anterior até o '>' que a fecha,
+// pulando os '>' dentro de chaves).
+function tag(f, marca) {
+  const i = f.indexOf(marca);
+  assert.ok(i >= 0, `${marca} não encontrado`);
+  const ini = f.lastIndexOf('<', i);
+  let prof = 0;
+  for (let j = ini; j < f.length; j++) {
+    if (f[j] === '{') prof++;
+    else if (f[j] === '}') prof--;
+    else if (f[j] === '>' && prof === 0) return f.slice(ini, j + 1);
+  }
+  throw new Error(`tag de ${marca} sem fim`);
+}
+
+// Corpo de uma função (do '{' que abre até o '}' que o fecha).
+function corpo(f, assinatura) {
+  const i = f.indexOf(assinatura);
+  assert.ok(i >= 0, `${assinatura} não encontrado`);
+  const ini = f.indexOf('{', i);
+  let prof = 0;
+  for (let j = ini; j < f.length; j++) {
+    if (f[j] === '{') prof++;
+    else if (f[j] === '}' && --prof === 0) return f.slice(ini, j + 1);
+  }
+  throw new Error(`${assinatura} sem fim`);
+}
+
+function botoesDaEtiqueta() {
+  const m = marcacao(etiquetas);
+  return ['codigo', 'salvar', 'excluir'].map((p) => {
+    const marcas = [...m.matchAll(new RegExp(`data-papel="${p}"`, 'g'))];
+    assert.ok(marcas.length > 0, `botão ${p} não encontrado`);
+    return marcas.map((x) => tagEm(m, x.index));
+  });
+}
+
+function tagEm(f, i) {
+  const ini = f.lastIndexOf('<', i);
+  let prof = 0;
+  for (let j = ini; j < f.length; j++) {
+    if (f[j] === '{') prof++;
+    else if (f[j] === '}') prof--;
+    else if (f[j] === '>' && prof === 0) return f.slice(ini, j + 1);
+  }
+  throw new Error('tag sem fim');
+}
+
+test('componente existe', () => {
+  assert.ok(existsSync(caminhoEtiquetas), 'EtiquetasTipos.svelte ausente');
+});
+
+test('Settings sem o campo de texto e com <EtiquetasTipos> ligado', () => {
+  for (const s of ['id="omitir-tipos"', 'normalizarTipos', 'omitirTexto', 'omitirCarregado', 'PLACEHOLDER_OMITIR_TIPOS']) {
+    assert.ok(!settings.includes(s), `Settings ainda tem ${s}`);
+  }
+  const t = tag(settings, '<EtiquetasTipos');
+  assert.match(t, /bind:config\b/);
+  assert.match(t, /visivel=\{painelAberto && !recolhidas\.processamento\}/);
+  for (const p of ['gravarOmitir=', 'confirmarPadrao=', 'avisar=', 'recarregarConfig=']) assert.ok(t.includes(p), p);
+  assert.match(settings, /import EtiquetasTipos from '\.\/EtiquetasTipos\.svelte'/);
+  assert.match(settings, /export let painelAberto\b/);
+  assert.match(tag(app, '<Settings'), /painelAberto=\{!sidebarCollapsed\}/);
+  assert.equal('PLACEHOLDER_OMITIR_TIPOS' in textos, false);
+});
+
+test('Settings: handleSave devolve true/false, gravarOmitir e confirmarPadrao', () => {
+  const s = script(settings);
+  assert.match(s, /async function handleSave\(campo, frase = null\)/);
+  const hs = corpo(s, 'async function handleSave(');
+  assert.match(hs, /anunciar\(frase \?\? ROTULO_CAMPO\[campo\] \+ ': salvo'\)/);
+  assert.match(hs, /return true;/);
+  assert.match(hs, /await aoFalharSalvar\(\);\s*return false;/);
+  assert.match(corpo(s, 'function gravarOmitir('), /config\.omitir_tipos = lista;\s*return handleSave\('omitir', frase\);/);
+  const cp = corpo(s, 'function confirmarPadrao(');
+  assert.match(cp, /confirmacao\.mostrar\('padrao'\)/);
+  assert.match(cp, /anunciar\(frase\)/);
+  assert.match(s, /padrao: TIPOS\.listaPadrao/);
+});
+
+test('grupo, rótulo e ajuda', () => {
+  const m = marcacao(etiquetas);
+  const g = tag(m, 'id="etiquetas-tipos"');
+  assert.match(g, /^<div/);
+  assert.match(g, /role="group"/);
+  assert.match(g, /aria-labelledby="rotulo-omitir"/);
+  assert.match(g, /aria-describedby="ajuda-omitir"/);
+  const i = m.indexOf('<span id="rotulo-omitir" class="rotulo-campo">');
+  assert.ok(i >= 0, 'rótulo');
+  const rotulo = m.slice(i, m.indexOf('</span>\n', m.indexOf('<Salvo campo="padrao"', i)));
+  assert.match(rotulo, /<Icone icone=\{EyeOff\} tamanho=\{14\}/);
+  assert.match(rotulo, /\{TIPOS\.rotulo\}/);
+  assert.match(rotulo, /<Salvo campo="omitir" \{confirmado\} \/>/);
+  assert.match(rotulo, /<Salvo campo="padrao" \{confirmado\} \/>/);
+  assert.match(m, /<p class="help-text" id="ajuda-omitir">\{TIPOS\.ajuda\}<\/p>/);
+});
+
+test('botão do código', () => {
+  const [[b]] = botoesDaEtiqueta();
+  assert.match(b, /^<button/);
+  assert.match(b, /type="button"/);
+  assert.match(b, /aria-pressed=\{ehAtivo\(et\.codigo, config\.omitir_tipos\)\}/);
+  assert.match(b, /aria-label=\{rotuloOmitir\(et\.codigo\)\}/);
+  assert.match(b, /title=/);
+  assert.match(b, /aria-describedby=/);
+  // Ids das descrições pelo índice, nunca pelo código (que pode ter espaço).
+  assert.match(marcacao(etiquetas), /<span class="sr-only" id="desc-tipo-\{i\}">\{descricaoEtiqueta\(et\)\}<\/span>/);
+  assert.doesNotMatch(marcacao(etiquetas), /id="[^"]*\{et\.codigo/);
+});
+
+test('ícones: imports, 12 px, nomes e ordem código, salvar, excluir', () => {
+  assert.match(etiquetas, /import BookmarkPlus from 'lucide-svelte\/icons\/bookmark-plus'/);
+  assert.match(etiquetas, /import X from 'lucide-svelte\/icons\/x'/);
+  assert.match(etiquetas, /import Plus from 'lucide-svelte\/icons\/plus'/);
+  assert.match(etiquetas, /import EyeOff from 'lucide-svelte\/icons\/eye-off'/);
+  const m = marcacao(etiquetas);
+  assert.match(m, /<Icone icone=\{BookmarkPlus\} tamanho=\{12\} \/>/);
+  assert.match(m, /<Icone icone=\{X\} tamanho=\{12\} \/>/);
+  for (const f of ['rotuloSalvarPadrao', 'rotuloExcluirPadrao', 'rotuloEsquecer', 'rotuloRemover']) {
+    assert.match(m, new RegExp(`aria-label=\\{[^}]*${f}\\(`), `${f} no aria-label`);
+    assert.match(m, new RegExp(`title=\\{[^}]*${f}\\(`), `${f} no title`);
+  }
+  const ic = m.indexOf('data-papel="codigo"');
+  const is = m.indexOf('data-papel="salvar"');
+  const ie = m.indexOf('data-papel="excluir"');
+  assert.ok(ic < is && is < ie, 'ordem código, salvar, excluir');
+  assert.match(m, /\{#if iconesDaEtiqueta\(et\)\.salvar\}/);
+});
+
+test('trava: aria-disabled com travada( nos três botões; handler começa por trava.tentar(', () => {
+  for (const grupo of botoesDaEtiqueta()) {
+    for (const b of grupo) {
+      assert.match(b, /aria-disabled=\{[^}]*trava\.travada\(et\.codigo\)/, b);
+      assert.doesNotMatch(b, /\sdisabled[=\s>]/, b);
+    }
+  }
+  const h = corpo(script(etiquetas), 'async function acionar(');
+  assert.match(h, /^\{\s*if \(!trava\.tentar\(et\.codigo\)\) return;/);
+  assert.match(h, /trava\.soltar\(et\.codigo\)/);
+  assert.match(h, /executarAcao\(/);
+  assert.match(h, /focoAoSumir\(/);
+  assert.match(h, /await tick\(\)/);
+});
+
+test('protegido: ícones de catálogo com aria-disabled, dica no title e no describedby; Remover não depende dele', () => {
+  const m = marcacao(etiquetas);
+  const [, salvar, excluir] = botoesDaEtiqueta();
+  assert.match(salvar[0], /aria-disabled=\{[^}]*visao\.protegido/);
+  assert.match(salvar[0], /title=\{visao\.protegido \? DICA_CATALOGO_PROTEGIDO :/);
+  assert.match(salvar[0], /aria-describedby=\{visao\.protegido \? 'dica-catalogo-protegido' : undefined\}/);
+  // O ramo do "Remover" vem primeiro e não cita protegido; o outro, sim.
+  const ini = m.indexOf("{#if iconesDaEtiqueta(et).excluir === 'remover'}");
+  assert.ok(ini >= 0, 'ramo do remover');
+  const senao = m.indexOf('{:else}', ini);
+  const fim = m.indexOf('{/if}', senao);
+  const remover = m.slice(ini, senao);
+  const catalogo = m.slice(senao, fim);
+  assert.match(remover, /rotuloRemover\(/);
+  assert.doesNotMatch(remover, /protegido/);
+  assert.equal(excluir.length, 2);
+  assert.match(catalogo, /aria-disabled=\{[^}]*visao\.protegido/);
+  assert.match(catalogo, /title=\{visao\.protegido \? DICA_CATALOGO_PROTEGIDO :/);
+  assert.match(catalogo, /aria-describedby=\{visao\.protegido \? 'dica-catalogo-protegido' : undefined\}/);
+  assert.match(m, /<span class="sr-only" id="dica-catalogo-protegido">\{DICA_CATALOGO_PROTEGIDO\}<\/span>/);
+  assert.match(corpo(script(etiquetas), 'async function acionar('), /protegido: visao\.protegido/);
+});
+
+test('evento e visibilidade: abrir só na transição', () => {
+  const s = script(etiquetas);
+  assert.match(s, /import \{[^}]*criarVisibilidade[^}]*\} from '\.\.\/lib\/tipos\.js'/);
+  assert.match(s, /const visibilidade = criarVisibilidade\(\);/);
+  assert.match(s, /\$: if \(visibilidade\.mudou\(visivel\)\) abrir\(\);/);
+  assert.match(s, /EventsOn\('tipos:catalogo', aoCatalogo\)/);
+  assert.match(s, /import \{ EventsOn \} from '\.\.\/wailsjs\/runtime\/runtime\.js'/);
+  assert.match(corpo(s, 'onDestroy('), /cancelarCatalogo/);
+  const ab = corpo(s, 'async function abrir(');
+  assert.match(ab, /GetTiposConhecidos\(\)/);
+  assert.match(ab, /verTodos = false/);
+  assert.match(ab, /juntarTipos\(/);
+  assert.match(ab, /aVista\(/);
+  // Nenhum outro $: chama abrir (mudar a config com a lista visível não reordena).
+  const reativos = s.split('\n').filter((l) => /^\s*\$:/.test(l));
+  assert.equal(reativos.filter((l) => l.includes('abrir(')).length, 1);
+  const ac = corpo(s, 'async function aoCatalogo(');
+  assert.match(ac, /if \(!visivel\) return;/);
+  assert.match(ac, /acrescentarNovos\(/);
+  assert.match(marcacao(etiquetas), /ehAtivo\(et\.codigo, config\.omitir_tipos\)/);
+});
+
+test('Ver todos', () => {
+  const m = marcacao(etiquetas);
+  assert.match(m, /\{#if ocultas > 0 \|\| verTodos\}/);
+  const b = tag(m, 'aria-controls="etiquetas-tipos"');
+  assert.match(b, /aria-expanded=\{verTodos\}/);
+  assert.match(m, /textoVerTodos\(ocultas\)/);
+  assert.match(m, /TIPOS\.verMenos/);
+});
+
+test('campo "Outro código" e Adicionar', () => {
+  const m = marcacao(etiquetas);
+  const c = tag(m, 'type="text"');
+  assert.match(c, /^<input/);
+  assert.match(c, /aria-label=\{TIPOS\.outroCodigoRotulo\}/);
+  assert.match(c, /placeholder=\{TIPOS\.outroCodigo\}/);
+  assert.match(c, /aria-invalid=/);
+  assert.match(c, /aria-describedby="ajuda-outro-codigo"/);
+  assert.match(c, /on:keydown=\{[^}]*'Enter'/);
+  assert.match(c, /on:input=/);
+  assert.match(m, /<p class="help-text" id="ajuda-outro-codigo">/);
+  const i = m.indexOf('{TIPOS.adicionar}');
+  assert.ok(i > 0, 'botão Adicionar');
+  const botao = m.slice(m.lastIndexOf('<button', i), i);
+  assert.match(botao, /<Icone icone=\{Plus\} tamanho=\{12\} \/>/);
+  const ad = corpo(script(etiquetas), 'async function adicionar(');
+  assert.match(ad, /motivoInvalido\(/);
+  assert.match(ad, /normalizarCodigo\(/);
+  assert.match(ad, /cortouDigitos\(/);
+  assert.match(ad, /gravarOmitir\(/);
+  assert.match(ad, /recarregarConfig\(\)/);
+});
+
+test('ARIA só a permitida (R5.4.1)', () => {
+  const m = marcacao(etiquetas);
+  const papeis = [...m.matchAll(/role="([^"]*)"/g)].map((x) => x[1]);
+  assert.deepEqual(papeis, ['group']);
+  const permitidos = new Set(['aria-pressed', 'aria-expanded', 'aria-describedby', 'aria-labelledby', 'aria-controls',
+    'aria-invalid', 'aria-disabled', 'aria-label', 'aria-hidden']);
+  for (const [a] of m.matchAll(/aria-[a-z]+/g)) assert.ok(permitidos.has(a), a);
+  assert.doesNotMatch(m, /tabindex/);
+});
+
+test('textos vêm de textos.js: nenhum literal entre > e < no markup', () => {
+  let m = marcacao(etiquetas).replace(/<!--[\s\S]*?-->/g, '');
+  // Tira as expressões {…} (de dentro para fora): sobram só tags e texto solto.
+  for (let antes = ''; antes !== m; ) {
+    antes = m;
+    m = m.replace(/\{[^{}]*\}/g, '');
+  }
+  assert.ok(m.includes('<button'), 'markup vazio');
+  const soltos = [...m.matchAll(/>([^<>]*)</g)].map((x) => x[1].trim()).filter(Boolean);
+  assert.deepEqual(soltos, []);
+});

@@ -120,7 +120,8 @@ test('--border-strong passa de 3:1 contra superfície e fundo', () => {
 test('trilho do interruptor e bordas de campos usam --border-strong', () => {
   const s = estilo(settings);
   assert.match(regra(s, '.slider'), /background-color:\s*var\(--border-strong\)/);
-  assert.match(regra(s, 'input[type="text"]'), /border:\s*1px solid var\(--border-strong\)/);
+  // O único campo de texto do painel é o "Outro código" das etiquetas de tipos.
+  assert.match(regra(estilo(ler('src', 'components', 'EtiquetasTipos.svelte')), 'input[type="text"]'), /border:\s*1px solid var\(--border-strong\)/);
   assert.match(regra(estilo(ler('src', 'components', 'Segmentado.svelte')), '.faixa'), /border:\s*1px solid var\(--border-strong\)/);
   assert.match(regra(estilo(lista), '.search-input'), /border:\s*1px solid var\(--border-strong\)/);
 });

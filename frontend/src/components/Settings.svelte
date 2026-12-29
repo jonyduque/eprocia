@@ -1,7 +1,6 @@
 <script>
   import Icone from './Icone.svelte';
   import ChevronDown from 'lucide-svelte/icons/chevron-down';
-  import EyeOff from 'lucide-svelte/icons/eye-off';
   import FileSearch from 'lucide-svelte/icons/file-search';
   import FolderOpen from 'lucide-svelte/icons/folder-open';
   import FolderSearch from 'lucide-svelte/icons/folder-search';
@@ -12,6 +11,7 @@
   import ScanText from 'lucide-svelte/icons/scan-text';
   import Sparkles from 'lucide-svelte/icons/sparkles';
   import Atualizacoes from './Atualizacoes.svelte';
+  import EtiquetasTipos from './EtiquetasTipos.svelte';
   import Salvo from './Salvo.svelte';
   import Segmentado from './Segmentado.svelte';
   import { onDestroy, tick } from 'svelte';
@@ -28,9 +28,9 @@
     AJUDA_MONITORAR_PDF,
     ERRO_ABRIR_LOGS,
     HISTORICO,
-    PLACEHOLDER_OMITIR_TIPOS,
     ROTULO_FORCAR_OCR_CONFIG,
-    ROTULO_MONITORAR_PDF
+    ROTULO_MONITORAR_PDF,
+    TIPOS
   } from '../lib/textos.js';
   import { AbrirPastaLogs, SaveConfig, SelectDirectory } from '../wailsjs/go/main/App.js';
 
@@ -48,6 +48,9 @@
   // Estado da atualização (App): sem atualizador ativo o bloco não aparece.
   export let estadoAtualizacao = null;
   export let filaOcupada = false;
+  // Painel lateral expandido (App): com ele e o bloco de processamento
+  // abertos, as etiquetas de tipos estão na tela e recalculam a ordem ao aparecer.
+  export let painelAberto = true;
 
   const PADRAO = {
     monitored_path: '',
@@ -94,27 +97,17 @@
   let previaOcr = null;
   let previaLimpeza = null;
 
-  // Códigos de tipo (EXTR, COMP...) em maiúsculas, sem espaços nem repetição.
-  function normalizarTipos(texto) {
-    const codigos = String(texto ?? '')
-      .split(',')
-      .map((c) => c.replace(/\s+/g, '').toUpperCase())
-      .filter(Boolean);
-    return [...new Set(codigos)];
+  // Etiquetas de tipos: a escolha vai a OmitirTipos por SaveConfig (o Go põe
+  // em maiúsculas); devolve se gravou.
+  function gravarOmitir(lista, frase) {
+    config.omitir_tipos = lista;
+    return handleSave('omitir', frase);
   }
 
-  // O campo guarda o texto digitado; só vira lista (e é salvo) ao confirmar.
-  let omitirTexto = '';
-  let omitirCarregado = false;
-  $: if (config && !omitirCarregado) {
-    omitirTexto = (config.omitir_tipos ?? []).join(', ');
-    omitirCarregado = true;
-  }
-
-  async function handleSalvarOmitir() {
-    config.omitir_tipos = normalizarTipos(omitirTexto);
-    omitirTexto = config.omitir_tipos.join(', ');
-    await handleSave('omitir');
+  // Salvar, excluir e esquecer gravam no tipos.json: o Salvo é o da "Lista padrão".
+  function confirmarPadrao(frase) {
+    confirmacao.mostrar('padrao');
+    anunciar(frase);
   }
 
   // Sem a config salva, o formulário segue editável com os padrões.
@@ -148,20 +141,22 @@
     await handleSave('watchdog');
   }
 
-  async function handleSave(campo) {
+  // Devolve se gravou. Na falha, a config gravada é relida (as etiquetas de
+  // tipos voltam ao estado salvo).
+  async function handleSave(campo, frase = null) {
     try {
       await SaveConfig(config);
       config = config;
       confirmacao.mostrar(campo);
-      anunciar(ROTULO_CAMPO[campo] + ': salvo');
+      anunciar(frase ?? ROTULO_CAMPO[campo] + ': salvo');
+      return true;
     } catch (err) {
       // Falha parcial ("configurações salvas, mas...") já se explica sozinha.
       const msg = String(err?.message ?? err);
       const parcial = /^configurações salvas/i.test(msg);
       avisar(parcial ? msg[0].toUpperCase() + msg.slice(1) : 'Erro ao salvar configurações: ' + msg, 'error');
       await aoFalharSalvar();
-      // O campo de tipos relê a config gravada, não o texto que não foi salvo.
-      omitirCarregado = false;
+      return false;
     }
   }
 
@@ -171,6 +166,7 @@
     ocr: 'OCR',
     limpeza: 'Higienização',
     omitir: 'Tipos omitidos',
+    padrao: TIPOS.listaPadrao,
     autostart: 'Iniciar com o Windows',
     forcar: ROTULO_FORCAR_OCR_CONFIG,
     monitorarPdf: ROTULO_MONITORAR_PDF,
@@ -364,22 +360,15 @@
         </div>
 
         <div class="form-group">
-          <label for="omitir-tipos" class="rotulo-campo">
-            <span class="icone-rotulo"><Icone icone={EyeOff} tamanho={14} /></span>
-            Omitir documentos dos tipos
-            <Salvo campo="omitir" {confirmado} />
-          </label>
-          <input
-            id="omitir-tipos"
-            type="text"
-            aria-describedby="ajuda-omitir"
-            placeholder={PLACEHOLDER_OMITIR_TIPOS}
-            autocomplete="off"
-            spellcheck="false"
-            bind:value={omitirTexto}
-            on:change={handleSalvarOmitir}
+          <EtiquetasTipos
+            bind:config
+            visivel={painelAberto && !recolhidas.processamento}
+            {confirmado}
+            gravarOmitir={gravarOmitir}
+            confirmarPadrao={confirmarPadrao}
+            avisar={avisar}
+            recarregarConfig={aoFalharSalvar}
           />
-          <p class="help-text" id="ajuda-omitir">Ex.: EXTR, COMP. O documento vira um aviso no texto e não é lido.</p>
         </div>
       </div>
     </div>
@@ -587,15 +576,6 @@
     min-height: 32px;
   }
 
-  .rotulo-campo {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    font-size: var(--fs-base);
-    font-weight: 500;
-    color: var(--text-primary);
-  }
-
   /* Ícone da configuração (DESIGN.md §4), o mesmo no painel e na linha. */
   .icone-rotulo {
     display: inline-flex;
@@ -681,21 +661,6 @@
   /* Rótulo longo quebra a linha em vez de empurrar o switch. */
   .rotulo-texto {
     min-width: 0;
-  }
-
-  input[type="text"] {
-    flex: 1;
-    min-width: 0; /* Prevents overflow inside flexible layouts */
-    padding: 6px 8px;
-    border: 1px solid var(--border-strong);
-    border-radius: 4px;
-    background-color: var(--bg-main);
-    color: var(--text-primary);
-    font-size: var(--fs-base);
-    font-family: inherit;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
   }
 
   button {
