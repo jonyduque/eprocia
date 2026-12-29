@@ -93,6 +93,11 @@ type janelaFalsa struct {
 	chamadas []string
 	alfas    []uint8
 	aplicou  chan struct{}
+	// noVisivel e noPreparar, quando não nil, rodam no início da chamada:
+	// os testes os usam para travar a chamada como o Win32 trava.
+	noVisivel  func()
+	noPreparar func()
+	noRepor    func()
 }
 
 func novaJanelaFalsa() *janelaFalsa {
@@ -105,10 +110,18 @@ func (j *janelaFalsa) reg(s string) {
 	j.mu.Unlock()
 }
 
-func (j *janelaFalsa) Visivel() bool       { return j.visivel }
+func (j *janelaFalsa) Visivel() bool {
+	if j.noVisivel != nil {
+		j.noVisivel()
+	}
+	return j.visivel
+}
 func (j *janelaFalsa) EfeitosAtivos() bool { return j.efeitos }
 func (j *janelaFalsa) Preparar() (Estado, bool) {
 	j.reg("preparar")
+	if j.noPreparar != nil {
+		j.noPreparar()
+	}
 	if j.recusa {
 		return Estado{}, false
 	}
@@ -123,8 +136,13 @@ func (j *janelaFalsa) Aplicar(_ Estado, q Quadro) {
 	j.mu.Unlock()
 	j.aplicou <- struct{}{}
 }
-func (j *janelaFalsa) Ocultar()       { j.reg("ocultar") }
-func (j *janelaFalsa) Repor(_ Estado) { j.reg("repor") }
+func (j *janelaFalsa) Ocultar() { j.reg("ocultar") }
+func (j *janelaFalsa) Repor(_ Estado) {
+	if j.noRepor != nil {
+		j.noRepor()
+	}
+	j.reg("repor")
+}
 
 func (j *janelaFalsa) lista() []string {
 	j.mu.Lock()
@@ -236,4 +254,164 @@ func TestAnimador_CancelarConcorrenteNaoEntraEmPanico(t *testing.T) {
 		wg.Go(a.Cancelar)
 	}
 	wg.Wait()
+}
+
+// trava devolve um gancho que avisa em entrou e espera soltar; o fim do
+// teste solta, para um teste que falhou não deixar goroutine presa.
+func trava(t *testing.T) (gancho func(), entrou chan struct{}, soltar func()) {
+	entrou = make(chan struct{})
+	liberado := make(chan struct{})
+	soltar = sync.OnceFunc(func() { close(liberado) })
+	t.Cleanup(soltar)
+	return func() {
+		close(entrou)
+		<-liberado
+	}, entrou, soltar
+}
+
+// voltaLogo roda f e falha se ela não voltar em 2 s.
+func voltaLogo(t *testing.T, nome string, f func()) {
+	t.Helper()
+	feito := make(chan struct{})
+	go func() {
+		f()
+		close(feito)
+	}()
+	select {
+	case <-feito:
+	case <-time.After(2 * time.Second):
+		t.Fatalf("%s ficou esperando a chamada Win32 travada", nome)
+	}
+}
+
+func esperar(t *testing.T, c <-chan struct{}, oque string) {
+	t.Helper()
+	select {
+	case <-c:
+	case <-time.After(5 * time.Second):
+		t.Fatalf("%s não aconteceu", oque)
+	}
+}
+
+// Preparar espera a thread da janela (SetWindowLongPtrW): Cancelar, vindo de
+// Show ou Quit, não pode ficar preso atrás dele.
+func TestAnimador_CancelarVoltaComPrepararTravado(t *testing.T) {
+	j := novaJanelaFalsa()
+	gancho, entrou, soltar := trava(t)
+	j.noPreparar = gancho
+	a := animadorTeste(j)
+	fim := make(chan struct{})
+	go func() {
+		a.Ocultar()
+		close(fim)
+	}()
+	esperar(t, entrou, "Preparar")
+	voltaLogo(t, "Cancelar", a.Cancelar)
+	soltar()
+	esperar(t, fim, "o fim de Ocultar")
+	if got, want := j.lista(), []string{"preparar", "repor"}; !slices.Equal(got, want) {
+		t.Fatalf("chamadas %v, esperado %v: cancelada antes da rampa, só repõe", got, want)
+	}
+}
+
+// O mesmo com Visivel travado: sem efeitos, Ocultar iria direto ao ocultar.
+func TestAnimador_CancelarVoltaComVisivelTravado(t *testing.T) {
+	j := novaJanelaFalsa()
+	j.efeitos = false
+	gancho, entrou, soltar := trava(t)
+	j.noVisivel = gancho
+	a := animadorTeste(j)
+	fim := make(chan struct{})
+	go func() {
+		a.Ocultar()
+		close(fim)
+	}()
+	esperar(t, entrou, "Visivel")
+	voltaLogo(t, "Cancelar", a.Cancelar)
+	soltar()
+	esperar(t, fim, "o fim de Ocultar")
+	if got := j.lista(); len(got) != 0 {
+		t.Fatalf("chamadas %v: cancelada antes de ocultar, não oculta", got)
+	}
+}
+
+// Depois de Encerrar (Quit), Ocultar não faz nada: a janela está sendo
+// destruída.
+func TestAnimador_OcultarDepoisDeEncerrarNaoFazNada(t *testing.T) {
+	j := novaJanelaFalsa()
+	a := animadorTeste(j)
+	a.Encerrar()
+	a.Ocultar()
+	if got := j.lista(); len(got) != 0 {
+		t.Fatalf("chamadas %v depois de Encerrar", got)
+	}
+	a.Encerrar() // de novo, não trava nem entra em pânico
+	a.Cancelar()
+}
+
+// Encerrar com Preparar travado volta logo, e a rampa não começa depois.
+func TestAnimador_EncerrarComPrepararTravadoNaoComecaRampa(t *testing.T) {
+	j := novaJanelaFalsa()
+	gancho, entrou, soltar := trava(t)
+	j.noPreparar = gancho
+	a := animadorTeste(j)
+	fim := make(chan struct{})
+	go func() {
+		a.Ocultar()
+		close(fim)
+	}()
+	esperar(t, entrou, "Preparar")
+	voltaLogo(t, "Encerrar", a.Encerrar)
+	soltar()
+	esperar(t, fim, "o fim de Ocultar")
+	for _, c := range j.lista() {
+		if c == "aplicar" || c == "ocultar" {
+			t.Fatalf("chamadas %v: rampa ou ocultar depois de Encerrar", j.lista())
+		}
+	}
+}
+
+// Encerrar no meio da rampa espera a janela ser reposta, sem ocultar.
+func TestAnimador_EncerrarNaRampaRepoeSemOcultar(t *testing.T) {
+	j := novaJanelaFalsa()
+	// Repor demora: um Encerrar que não esperasse voltaria antes dele.
+	j.noRepor = func() { time.Sleep(50 * time.Millisecond) }
+	a := animadorTeste(j)
+	a.Duracao = time.Hour
+	fim := make(chan struct{})
+	go func() {
+		a.Ocultar()
+		close(fim)
+	}()
+	<-j.aplicou
+	a.Encerrar()
+	// Encerrar só volta com a janela reposta: a lista já está completa.
+	got := j.lista()
+	esperar(t, fim, "o fim de Ocultar")
+	if want := []string{"preparar", "aplicar", "repor"}; !slices.Equal(got, want) {
+		t.Fatalf("chamadas %v, esperado %v", got, want)
+	}
+}
+
+// Cancelado com Preparar travado, um Ocultar novo volta na hora (o anterior
+// ainda não terminou) e o Animador volta a animar depois que ele termina.
+func TestAnimador_OcultaDeNovoDepoisDoCanceladoTerminar(t *testing.T) {
+	j := novaJanelaFalsa()
+	gancho, entrou, soltar := trava(t)
+	j.noPreparar = gancho
+	a := animadorTeste(j)
+	fim := make(chan struct{})
+	go func() {
+		a.Ocultar()
+		close(fim)
+	}()
+	esperar(t, entrou, "Preparar")
+	voltaLogo(t, "Cancelar", a.Cancelar)
+	soltar()
+	esperar(t, fim, "o fim de Ocultar")
+	j.noPreparar = nil
+	a.Ocultar()
+	if got, want := j.lista(), []string{"preparar", "repor", "preparar", "aplicar", "ocultar", "repor"}; !slices.Equal(got, want) {
+		t.Fatalf("chamadas %v, esperado %v", got, want)
+	}
 }

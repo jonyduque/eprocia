@@ -91,6 +91,13 @@ type Janela interface {
 // Animador serializa a animação de ocultar: um segundo Ocultar durante a
 // rampa volta na hora e Cancelar (vindo de Show ou Quit) interrompe a rampa
 // e repõe a janela antes de devolver.
+//
+// Nenhuma chamada à Janela roda com mu preso: Visivel, EfeitosAtivos e
+// Preparar podem esperar a thread da janela (SetWindowLongPtrW é síncrono),
+// e Cancelar não pode ficar preso atrás delas. Por isso Ocultar reserva a
+// animação sob mu, solta o lock e só então chama o Win32. Show, Quit e
+// Cancelar nunca rodam na thread da janela (bandeja.go e antesDeFechar
+// despacham em goroutines); se rodassem, a espera por fim travaria a rampa.
 type Animador struct {
 	j       Janela
 	Duracao time.Duration
@@ -99,6 +106,13 @@ type Animador struct {
 	mu       sync.Mutex
 	fim      chan struct{} // nil sem animação; fechado ao terminar
 	cancelar chan struct{}
+	// esperar diz se Cancelar espera fim: só a partir da rampa ou do ocultar
+	// direto. Antes disso (Visivel, EfeitosAtivos, Preparar) Cancelar volta
+	// logo e Ocultar, ao sair da chamada, vê o cancelamento e não segue.
+	esperar bool
+	// fechado é marcado por Encerrar (Quit): daí em diante Ocultar não faz
+	// nada, porque a janela está sendo destruída.
+	fechado bool
 }
 
 func NovoAnimador(j Janela) *Animador {
@@ -108,31 +122,38 @@ func NovoAnimador(j Janela) *Animador {
 // Ocultar anima e oculta a janela; bloqueia até o fim da rampa (~Duracao).
 func (a *Animador) Ocultar() {
 	a.mu.Lock()
-	if a.fim != nil {
+	if a.fechado || a.fim != nil {
 		a.mu.Unlock()
-		return
-	}
-	if !a.j.Visivel() || !a.j.EfeitosAtivos() {
-		a.mu.Unlock()
-		a.j.Ocultar()
-		return
-	}
-	e, ok := a.j.Preparar()
-	if !ok {
-		a.mu.Unlock()
-		a.j.Ocultar()
 		return
 	}
 	fim, cancelar := make(chan struct{}), make(chan struct{})
-	a.fim, a.cancelar = fim, cancelar
+	a.fim, a.cancelar, a.esperar = fim, cancelar, false
 	a.mu.Unlock()
 
 	defer func() {
 		a.mu.Lock()
-		a.fim, a.cancelar = nil, nil
+		a.fim, a.cancelar, a.esperar = nil, nil, false
 		a.mu.Unlock()
 		close(fim)
 	}()
+
+	if !a.j.Visivel() || !a.j.EfeitosAtivos() {
+		if a.seguir(cancelar) {
+			a.j.Ocultar()
+		}
+		return
+	}
+	e, ok := a.j.Preparar()
+	if !ok {
+		if a.seguir(cancelar) {
+			a.j.Ocultar()
+		}
+		return
+	}
+	if !a.seguir(cancelar) {
+		a.j.Repor(e)
+		return
+	}
 
 	inicio := time.Now()
 	for {
@@ -158,11 +179,38 @@ func (a *Animador) Ocultar() {
 	a.j.Repor(e)
 }
 
-// Cancelar interrompe a animação em curso e espera a janela ser reposta.
-// Sem animação, volta na hora.
-func (a *Animador) Cancelar() {
+// seguir passa a animação reservada para a fase em que Cancelar espera o
+// fim; devolve false se ela foi cancelada antes. A troca é feita sob mu,
+// para um Cancelar não cair entre a conferência e a chamada à janela.
+func (a *Animador) seguir(cancelar chan struct{}) bool {
 	a.mu.Lock()
-	fim, cancelar := a.fim, a.cancelar
+	defer a.mu.Unlock()
+	select {
+	case <-cancelar:
+		return false
+	default:
+	}
+	a.esperar = true
+	return true
+}
+
+// Cancelar interrompe a animação em curso e espera a janela ser reposta.
+// Sem animação, volta na hora; com Ocultar ainda antes da rampa (numa
+// chamada Win32 que pode estar travada), marca o cancelamento e volta sem
+// esperar: Ocultar repõe a janela sozinho quando a chamada voltar.
+func (a *Animador) Cancelar() { a.parar(false) }
+
+// Encerrar marca o Animador como fechado e cancela o que estiver rodando.
+// App.Quit chama antes do runtime.Quit: um Hide que passou da conferência
+// de saindo não começa rampa nem oculta a janela que está sendo destruída.
+func (a *Animador) Encerrar() { a.parar(true) }
+
+func (a *Animador) parar(fechar bool) {
+	a.mu.Lock()
+	if fechar {
+		a.fechado = true
+	}
+	fim, cancelar, esperar := a.fim, a.cancelar, a.esperar
 	if fim == nil {
 		a.mu.Unlock()
 		return
@@ -173,5 +221,7 @@ func (a *Animador) Cancelar() {
 		close(cancelar)
 	}
 	a.mu.Unlock()
-	<-fim
+	if esperar {
+		<-fim
+	}
 }
