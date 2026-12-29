@@ -17,6 +17,7 @@ const (
 	msgPadraoCheio          = "A lista padrão já tem 100 tipos; exclua algum antes de salvar outro."
 	msgCatalogoProtegido    = "O arquivo de tipos não pôde ser lido ou é de uma versão mais nova; o catálogo de tipos fica só de leitura nesta sessão."
 	msgCatalogoIndisponivel = "O catálogo de tipos fica disponível depois que o eprocIA terminar de atualizar."
+	msgCatalogoCarregando   = "O catálogo de tipos ainda está carregando; tente de novo em instantes."
 	msgPadraoNaoGravado     = "Não foi possível salvar a lista padrão."
 	msgTipoNaoEsquecido     = "Não foi possível esquecer o tipo."
 )
@@ -48,14 +49,14 @@ func (a *App) iniciarTipos() {
 		d, err := tipos.Carregar(arquivo)
 		protegido := err != nil
 		if protegido {
-			slog.Warn("catálogo de tipos protegido nesta sessão", "erro", err)
+			slog.Warn("catálogo de tipos protegido nesta sessão", "erro", tipos.ErroSemCaminho(err))
 		}
 		cat = tipos.NovoCatalogo(d, tipos.Opcoes{Protegido: protegido})
 	}
-	// tipos é escrito só aqui, no startup, antes de qualquer leitor (bindings,
-	// gancho do pipeline, atualização); por isso é lido sem lock. tiposMu
+	// O Wails roda o startup numa goroutine enquanto a página carrega: os
+	// bindings podem ler a.tipos agora mesmo, por isso ele é atômico. tiposMu
 	// guarda só tiposAdiado e a ligação do gravador.
-	a.tipos = cat
+	a.tipos.Store(cat)
 	a.tiposMu.Lock()
 	if arquivo != "" {
 		if a.apos == 0 {
@@ -73,10 +74,11 @@ func (a *App) iniciarTipos() {
 // aoVerTipos é o gancho do pipeline: registra os códigos e, se algum é novo,
 // emite o evento depois de Registrar voltar, sem lock do App nem do catálogo.
 func (a *App) aoVerTipos(codigos []string) {
-	if a.tipos == nil {
+	cat := a.tipos.Load()
+	if cat == nil {
 		return
 	}
-	if a.tipos.Registrar(codigos) {
+	if cat.Registrar(codigos) {
 		a.emitirEm(a.ctx, eventoTiposCatalogo)
 	}
 }
@@ -84,10 +86,21 @@ func (a *App) aoVerTipos(codigos []string) {
 // GetTiposConhecidos devolve a lista padrão e os vistos; nunca erro. Antes do
 // startup, a semente.
 func (a *App) GetTiposConhecidos() tipos.Visao {
-	if a.tipos == nil {
+	cat := a.tipos.Load()
+	if cat == nil {
 		return visaoSemente()
 	}
-	return a.tipos.Listar()
+	return cat.Listar()
+}
+
+// semCatalogo é o erro dos bindings que gravam quando o catálogo ainda não
+// existe: no processo novo da atualização, a mensagem da atualização; num
+// início normal, a de carregamento.
+func (a *App) semCatalogo() error {
+	if a.apos > 0 {
+		return errors.New(msgCatalogoIndisponivel)
+	}
+	return errors.New(msgCatalogoCarregando)
 }
 
 // visaoSemente é a Visao da semente sem montar um Catalogo: só a lista padrão,
@@ -102,28 +115,31 @@ func visaoSemente() tipos.Visao {
 
 // SalvarTipoPadrao põe o código na lista padrão e grava na hora.
 func (a *App) SalvarTipoPadrao(codigo string) error {
-	if a.tipos == nil {
-		return errors.New(msgCatalogoIndisponivel)
+	cat := a.tipos.Load()
+	if cat == nil {
+		return a.semCatalogo()
 	}
-	return traduzirErroTipos(a.tipos.SalvarPadrao(codigo), "salvar na lista padrão", msgPadraoNaoGravado)
+	return traduzirErroTipos(cat.SalvarPadrao(codigo), "salvar na lista padrão", msgPadraoNaoGravado)
 }
 
 // ExcluirTipoPadrao tira o código da lista padrão e grava na hora; não mexe em
 // OmitirTipos nem nos vistos.
 func (a *App) ExcluirTipoPadrao(codigo string) error {
-	if a.tipos == nil {
-		return errors.New(msgCatalogoIndisponivel)
+	cat := a.tipos.Load()
+	if cat == nil {
+		return a.semCatalogo()
 	}
-	return traduzirErroTipos(a.tipos.ExcluirPadrao(codigo), "excluir da lista padrão", msgPadraoNaoGravado)
+	return traduzirErroTipos(cat.ExcluirPadrao(codigo), "excluir da lista padrão", msgPadraoNaoGravado)
 }
 
 // EsquecerTipo tira o código dos vistos e grava na hora; na lista padrão ele
 // continua, e OmitirTipos não muda.
 func (a *App) EsquecerTipo(codigo string) error {
-	if a.tipos == nil {
-		return errors.New(msgCatalogoIndisponivel)
+	cat := a.tipos.Load()
+	if cat == nil {
+		return a.semCatalogo()
 	}
-	return traduzirErroTipos(a.tipos.Esquecer(codigo), "esquecer", msgTipoNaoEsquecido)
+	return traduzirErroTipos(cat.Esquecer(codigo), "esquecer", msgTipoNaoEsquecido)
 }
 
 // ligarTiposAdiado cria, no processo novo da atualização, o gravador que
@@ -133,11 +149,12 @@ func (a *App) EsquecerTipo(codigo string) error {
 func (a *App) ligarTiposAdiado() {
 	a.tiposMu.Lock()
 	defer a.tiposMu.Unlock()
-	if !a.tiposAdiado || a.tipos == nil {
+	cat := a.tipos.Load()
+	if !a.tiposAdiado || cat == nil {
 		return
 	}
 	a.tiposAdiado = false
-	a.tipos.LigarGravador(tipos.NovoGravador(a.tiposArquivo))
+	cat.LigarGravador(tipos.NovoGravador(a.tiposArquivo))
 }
 
 // tiposAtualizacao entrega o catálogo de tipos ao atualizacao.Ambiente:
@@ -146,21 +163,23 @@ func (a *App) ligarTiposAdiado() {
 type tiposAtualizacao struct{ a *App }
 
 func (t tiposAtualizacao) Fechar() error {
-	if t.a.tipos == nil {
+	cat := t.a.tipos.Load()
+	if cat == nil {
 		return nil
 	}
-	if err := t.a.tipos.Fechar(); err != nil {
-		slog.Warn("atualização: o catálogo de tipos não foi gravado", "erro", err)
+	if err := cat.Fechar(); err != nil {
+		slog.Warn("atualização: o catálogo de tipos não foi gravado", "erro", tipos.ErroSemCaminho(err))
 	}
 	return nil
 }
 
 func (t tiposAtualizacao) Reabrir() error {
-	if t.a.tipos == nil {
+	cat := t.a.tipos.Load()
+	if cat == nil {
 		return nil
 	}
-	if err := t.a.tipos.Reabrir(); err != nil {
-		slog.Warn("atualização: o catálogo de tipos não foi reaberto", "erro", err)
+	if err := cat.Reabrir(); err != nil {
+		slog.Warn("atualização: o catálogo de tipos não foi reaberto", "erro", tipos.ErroSemCaminho(err))
 	}
 	return nil
 }
@@ -206,7 +225,7 @@ func traduzirErroTipos(err error, operacao, outro string) error {
 	if err == nil {
 		return nil
 	}
-	slog.Warn("catálogo de tipos: operação recusada ou não gravada", "operacao", operacao, "erro", err)
+	slog.Warn("catálogo de tipos: operação recusada ou não gravada", "operacao", operacao, "erro", tipos.ErroSemCaminho(err))
 	switch {
 	case errors.Is(err, tipos.ErrCodigoInvalido):
 		return errors.New(msgTipoInvalido)

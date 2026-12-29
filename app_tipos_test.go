@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -28,8 +29,8 @@ func montarTipos(t *testing.T, c cenario) *montagem {
 	t.Setenv("APPDATA", t.TempDir())
 	m := novoAppAtualizacao(t, c)
 	t.Cleanup(func() {
-		if m.app.tipos != nil {
-			_ = m.app.tipos.Fechar()
+		if m.app.tipos.Load() != nil {
+			_ = m.app.tipos.Load().Fechar()
 		}
 	})
 	return m
@@ -130,8 +131,8 @@ func TestTipos_AntesDoStartup(t *testing.T) {
 	for nome, f := range map[string]func(string) error{
 		"salvar": a.SalvarTipoPadrao, "excluir": a.ExcluirTipoPadrao, "esquecer": a.EsquecerTipo,
 	} {
-		if err := f("EXTR"); err == nil || err.Error() != msgCatalogoIndisponivel {
-			t.Errorf("%s antes do startup = %v, quer %q", nome, err, msgCatalogoIndisponivel)
+		if err := f("EXTR"); err == nil || err.Error() != msgCatalogoCarregando {
+			t.Errorf("%s antes do startup = %v, quer %q", nome, err, msgCatalogoCarregando)
 		}
 	}
 }
@@ -214,7 +215,7 @@ func TestTipos_Erros(t *testing.T) {
 		gravarTiposJSON(t, m, `{"versao":1,"padrao":`+string(b)+`,"tipos":[]}`)
 	}
 	fechar := func(t *testing.T, m *montagem) {
-		if err := m.app.tipos.Fechar(); err != nil {
+		if err := m.app.tipos.Load().Fechar(); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -315,8 +316,8 @@ func TestTipos_SemPastaDados(t *testing.T) {
 	a.pipeline = etl.NewPipeline()
 	a.iniciarTipos()
 	t.Cleanup(func() {
-		if a.tipos != nil {
-			_ = a.tipos.Fechar()
+		if a.tipos.Load() != nil {
+			_ = a.tipos.Load().Fechar()
 		}
 	})
 	if a.tiposArquivo != "" {
@@ -331,7 +332,7 @@ func TestTipos_SemPastaDados(t *testing.T) {
 	}
 	// Fechar grava o que estiver pendente: depois dele, nenhum tipos* pode
 	// existir no %APPDATA% nem na pasta atual (só memória, sem gravador).
-	if err := a.tipos.Fechar(); err != nil {
+	if err := a.tipos.Load().Fechar(); err != nil {
 		t.Fatalf("Fechar só em memória = %v", err)
 	}
 	for _, raiz := range []string{appData, cwd} {
@@ -687,5 +688,140 @@ func TestAtualizacao_AmbienteUsaOsDois(t *testing.T) {
 	m.iniciar()
 	if _, ok := amb.Gravador.(gravadoresTroca); !ok {
 		t.Fatalf("Ambiente.Gravador = %T; quer gravadoresTroca", amb.Gravador)
+	}
+}
+
+// O Wails roda o startup numa goroutine enquanto a página carrega: os
+// bindings podem ler o catálogo enquanto iniciarTipos o grava (-race).
+func TestTipos_BindingsDuranteOInicio(t *testing.T) {
+	m := montarTipos(t, cenario{})
+	m.app.pipeline = etl.NewPipeline()
+	pronto := make(chan struct{})
+	go func() {
+		defer close(pronto)
+		m.app.iniciarTipos()
+	}()
+	for terminou := false; !terminou; {
+		select {
+		case <-pronto:
+			terminou = true
+		default:
+		}
+		_ = m.app.GetTiposConhecidos()
+		_ = m.app.SalvarTipoPadrao("EXTR")
+		_ = m.app.ExcluirTipoPadrao("EXTR")
+		_ = m.app.EsquecerTipo("EXTR")
+		m.app.aoVerTipos([]string{"CERT"})
+		_ = tiposAtualizacao{m.app}.Reabrir()
+	}
+}
+
+// Num início normal, o catálogo ainda nil não fala de atualização; no
+// processo novo da atualização, fala.
+func TestTipos_MensagemAntesDoCatalogo(t *testing.T) {
+	for _, c := range []struct {
+		nome string
+		apos int
+		quer string
+	}{
+		{"inicio_normal", 0, msgCatalogoCarregando},
+		{"apos_atualizar", 4242, msgCatalogoIndisponivel},
+	} {
+		t.Run(c.nome, func(t *testing.T) {
+			a := NewApp()
+			a.apos = c.apos
+			for nome, f := range map[string]func(string) error{
+				"salvar": a.SalvarTipoPadrao, "excluir": a.ExcluirTipoPadrao, "esquecer": a.EsquecerTipo,
+			} {
+				if err := f("EXTR"); err == nil || err.Error() != c.quer {
+					t.Errorf("%s = %v, quer %q", nome, err, c.quer)
+				}
+			}
+		})
+	}
+	if strings.Contains(msgCatalogoCarregando, "atualizar") {
+		t.Errorf("msgCatalogoCarregando fala de atualização: %q", msgCatalogoCarregando)
+	}
+}
+
+// O erro do catálogo vai ao log sem o caminho da pasta de dados (o nome do
+// usuário do Windows está nela).
+func TestTipos_LogSemCaminho(t *testing.T) {
+	semCaminho := func(t *testing.T, m *montagem, log string) {
+		t.Helper()
+		// Só as linhas do catálogo: as do watcher trazem a pasta monitorada,
+		// que fica ao lado da pasta de dados no teste.
+		var linhas []string
+		for l := range strings.Lines(log) {
+			if strings.Contains(l, "catálogo de tipos") {
+				linhas = append(linhas, l)
+			}
+		}
+		if len(linhas) == 0 {
+			t.Fatalf("nenhuma linha do catálogo no log:\n%s", log)
+		}
+		for _, l := range linhas {
+			for _, proibido := range []string{"tipos.json", "tipos-", filepath.Base(filepath.Dir(m.app.pastaDados))} {
+				if strings.Contains(l, proibido) {
+					t.Errorf("linha do catálogo com %q: %s", proibido, l)
+				}
+			}
+		}
+	}
+	t.Run("carregar", func(t *testing.T) {
+		m := montarTipos(t, cenario{})
+		if err := os.Mkdir(caminhoTipos(m), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		buf := capturarSlog(t)
+		m.iniciar()
+		if !m.app.GetTiposConhecidos().Protegido {
+			t.Fatal("catálogo não ficou protegido com tipos.json ilegível")
+		}
+		semCaminho(t, m, buf.String())
+	})
+	t.Run("operacao", func(t *testing.T) {
+		m := montarTipos(t, cenario{})
+		m.iniciar()
+		trocarTiposPorPasta(t, m)
+		buf := capturarSlog(t)
+		if err := m.app.SalvarTipoPadrao("EXTR"); err == nil {
+			t.Fatal("SalvarTipoPadrao com a escrita falhando = nil")
+		}
+		semCaminho(t, m, buf.String())
+	})
+	t.Run("troca", func(t *testing.T) {
+		m := montarTipos(t, cenario{})
+		m.iniciar()
+		trocarTiposPorPasta(t, m)
+		buf := capturarSlog(t)
+		m.app.aoVerTipos([]string{"EXTR"})
+		_ = tiposAtualizacao{m.app}.Fechar()
+		if !strings.Contains(buf.String(), linhaTiposNaoGravado) {
+			t.Fatalf("log sem %q; tem:\n%s", linhaTiposNaoGravado, buf.String())
+		}
+		semCaminho(t, m, buf.String())
+	})
+	t.Run("shutdown", func(t *testing.T) {
+		m := montarTipos(t, cenario{})
+		m.iniciar()
+		trocarTiposPorPasta(t, m)
+		buf := capturarSlog(t)
+		m.app.aoVerTipos([]string{"EXTR"})
+		m.app.shutdown(nil)
+		if !strings.Contains(buf.String(), "não foi possível gravar o catálogo de tipos") {
+			t.Fatalf("log sem a falha do shutdown; tem:\n%s", buf.String())
+		}
+		semCaminho(t, m, buf.String())
+	})
+}
+
+// visaoSemente repete a forma de listarLocked: tem de dar o mesmo que a
+// Listar de um catálogo só com a semente.
+func TestTipos_VisaoSementeIgualListar(t *testing.T) {
+	cat := tipos.NovoCatalogo(tipos.Dados{Padrao: slices.Clone(tipos.Semente)}, tipos.Opcoes{SoMemoria: true})
+	t.Cleanup(func() { _ = cat.Fechar() })
+	if got, quer := visaoSemente(), cat.Listar(); !reflect.DeepEqual(got, quer) {
+		t.Errorf("visaoSemente() = %+v\nListar()       = %+v", got, quer)
 	}
 }

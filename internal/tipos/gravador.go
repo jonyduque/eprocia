@@ -78,14 +78,14 @@ func NovoGravador(arquivo string) *Gravador {
 	pasta := filepath.Dir(arquivo)
 	ents, err := os.ReadDir(pasta)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		slog.Warn("não foi possível listar os temporários do catálogo de tipos", "erro", erroSemCaminho(err))
+		slog.Warn("não foi possível listar os temporários do catálogo de tipos", "erro", ErroSemCaminho(err))
 	}
 	for _, e := range ents {
 		if ok, _ := filepath.Match("tipos-*.tmp", e.Name()); !ok || e.IsDir() {
 			continue
 		}
 		if err := os.Remove(filepath.Join(pasta, e.Name())); err != nil {
-			slog.Warn("não foi possível apagar um temporário do catálogo de tipos", "erro", erroSemCaminho(err))
+			slog.Warn("não foi possível apagar um temporário do catálogo de tipos", "erro", ErroSemCaminho(err))
 		}
 	}
 	return &Gravador{arquivo: arquivo, pendentes: map[uint64]int{}}
@@ -213,9 +213,9 @@ func (c *Catalogo) terminarEscrita() {
 	c.mu.Unlock()
 }
 
-// erroSemCaminho tira os caminhos de um erro de arquivo antes do log: a pasta
+// ErroSemCaminho tira os caminhos de um erro de arquivo antes do log: a pasta
 // de dados tem o nome do usuário do Windows.
-func erroSemCaminho(err error) error {
+func ErroSemCaminho(err error) error {
 	if le, ok := errors.AsType[*os.LinkError](err); ok {
 		return fmt.Errorf("%s: %w", le.Op, le.Err)
 	}
@@ -290,7 +290,7 @@ func (c *Catalogo) disparar() {
 	c.mu.Unlock()
 	defer c.terminarEscrita()
 	if err := g.gravar(copia, ger, false); err != nil {
-		slog.Warn("não foi possível gravar o catálogo de tipos", "erro", erroSemCaminho(err))
+		slog.Warn("não foi possível gravar o catálogo de tipos", "erro", ErroSemCaminho(err))
 		c.mu.Lock()
 		c.sujo = true
 		c.mu.Unlock()

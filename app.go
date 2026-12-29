@@ -95,13 +95,14 @@ type App struct {
 	sinalUmaVez    sync.Once
 	limpezaUmaVez  sync.Once
 
-	// Catálogo de tipos (app_tipos.go). tipos é escrito uma vez, em
-	// iniciarTipos no startup, antes de qualquer leitor, e é lido sem lock;
-	// tiposMu protege só tiposAdiado (processo novo da atualização à
-	// espera do antigo: o gravador só nasce depois). tiposArquivo vazio: sem
-	// pasta de dados, o catálogo fica só em memória.
+	// Catálogo de tipos (app_tipos.go). tipos é gravado uma vez, em
+	// iniciarTipos no startup; o Wails roda o startup numa goroutine enquanto
+	// a página carrega, então os bindings podem lê-lo ao mesmo tempo: por
+	// isso é atômico, e nil até lá. tiposMu protege só tiposAdiado (processo
+	// novo da atualização à espera do antigo: o gravador só nasce depois).
+	// tiposArquivo vazio: sem pasta de dados, o catálogo fica só em memória.
 	tiposMu      sync.Mutex
-	tipos        *tipos.Catalogo
+	tipos        atomic.Pointer[tipos.Catalogo]
 	tiposArquivo string
 	tiposAdiado  bool
 
@@ -257,9 +258,9 @@ func (a *App) shutdown(ctx context.Context) {
 		a.queue.Shutdown()
 	}
 	// Depois da fila: nenhum item registra tipo depois do Fechar.
-	if a.tipos != nil {
-		if err := a.tipos.Fechar(); err != nil {
-			slog.Warn("não foi possível gravar o catálogo de tipos", "erro", err)
+	if cat := a.tipos.Load(); cat != nil {
+		if err := cat.Fechar(); err != nil {
+			slog.Warn("não foi possível gravar o catálogo de tipos", "erro", tipos.ErroSemCaminho(err))
 		}
 	}
 	if a.fecharTelemetria != nil {
