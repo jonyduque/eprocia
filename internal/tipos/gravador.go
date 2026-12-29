@@ -216,12 +216,10 @@ func (c *Catalogo) terminarEscrita() {
 // erroSemCaminho tira os caminhos de um erro de arquivo antes do log: a pasta
 // de dados tem o nome do usuário do Windows.
 func erroSemCaminho(err error) error {
-	var le *os.LinkError
-	if errors.As(err, &le) {
+	if le, ok := errors.AsType[*os.LinkError](err); ok {
 		return fmt.Errorf("%s: %w", le.Op, le.Err)
 	}
-	var pe *fs.PathError
-	if errors.As(err, &pe) {
+	if pe, ok := errors.AsType[*fs.PathError](err); ok {
 		return fmt.Errorf("%s: %w", pe.Op, pe.Err)
 	}
 	return err
