@@ -10,7 +10,7 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-01-rbc-juncao-posicional-design.md` (commit d81ce8d). Cada tarefa cita a seção que implementa.
 
-**Regras do implementador:** `docs/superpowers/plans/2026-12-01-rbc-juncao-posicional-regras.md` (worktree `C:\Users\jonyd\Projetos\eprocia\.worktrees\rbc`, branch `specs/rbc`).
+**Regras do implementador:** `docs/superpowers/plans/2026-12-01-rbc-juncao-posicional-regras.md` (worktree `<repo>\.worktrees\rbc`, branch `specs/rbc`).
 
 ## Global Constraints
 

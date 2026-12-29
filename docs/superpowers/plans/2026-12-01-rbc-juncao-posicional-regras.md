@@ -4,7 +4,7 @@ Valem para todo implementador e revisor de `docs/superpowers/plans/2026-12-01-rb
 
 ## Onde trabalhar
 
-- Worktree `C:\Users\jonyd\Projetos\eprocia\.worktrees\rbc`, branch `specs/rbc`. Use caminhos absolutos: o cwd volta ao início entre chamadas.
+- Worktree `<repo>\.worktrees\rbc`, branch `specs/rbc`. Use caminhos absolutos: o cwd volta ao início entre chamadas.
 - A worktree não tem `frontend/dist`. Os pacotes `internal/etl` e `internal/ocr` compilam sem ele; o `go vet ./...` e o gate da última tarefa, não. Antes do primeiro `go vet ./...`, rode em `frontend`: `npm ci` e depois `npm run build`. Se o `npm ci` falhar com `ENOTEMPTY` ou `EPERM`, outro processo pode estar mexendo em `node_modules`: espere e tente de novo uma vez; se falhar de novo, responda `BLOCKED`.
 - Só os arquivos listados em **Files** da tarefa. Precisou de outro (um teste antigo que quebra pela mudança de assinatura, por exemplo), mexa e justifique no relatório.
 - Pode haver um arquivo `internal/etl/zz_*_test.go` ou `internal/*/zz_*.go` que não é seu (medidor ou protótipo de outra frente). Não o edite, não o apague, não o inclua em commit. Se ele quebrar a compilação do pacote, responda `BLOCKED` com a mensagem do compilador.
@@ -42,7 +42,6 @@ Rode na raiz da worktree, com a saída em arquivo na sua pasta do scratchpad (`s
 
 ```
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01YKHKdzvxGBDhYx5JAnxJoZ
 ```
 
 - `git add` só com os caminhos explícitos da tarefa. Nunca `git add -A`, `git add .` nem `git commit -a`.

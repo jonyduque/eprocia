@@ -10,7 +10,7 @@
 
 **Spec:** `docs/superpowers/specs/2026-11-18-autoupdate-design.md` (contrato de troca, seção 3.1; segunda instância, seção 4) e o bloco "Update contracts" do `CLAUDE.md`.
 
-**Regras do implementador:** `docs/superpowers/plans/2026-11-26-residuais-autoupdate-regras.md` (worktree `C:\Users\jonyd\Projetos\eprocia\.worktrees\residuais-autoupdate`, branch `fix/residuais-autoupdate`).
+**Regras do implementador:** `docs/superpowers/plans/2026-11-26-residuais-autoupdate-regras.md` (worktree `<repo>\.worktrees\residuais-autoupdate`, branch `fix/residuais-autoupdate`).
 
 ## Global Constraints
 
