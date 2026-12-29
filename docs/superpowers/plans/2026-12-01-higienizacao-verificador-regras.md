@@ -6,10 +6,10 @@ Valem para todo implementador e revisor de `docs/superpowers/plans/2026-12-01-hi
 
 ## Onde trabalhar
 
-- Worktree `C:\Users\jonyd\Projetos\eprocia\.worktrees\verificador`, branch `specs/codigo-verificador`. Use caminhos absolutos: o cwd volta ao início entre chamadas. Não use `cd` para fora da worktree.
+- Worktree `<worktree>` (`<repo>\.worktrees\verificador`), branch `specs/codigo-verificador`. Use caminhos absolutos: o cwd volta ao início entre chamadas. Não use `cd` para fora da worktree.
 - A worktree não tem `frontend/dist`. Antes do primeiro `go vet ./...` ou do gate, rode em `frontend`: `npm ci` e depois `npm run build`. Sem isso `main.go` não compila. Se o `npm ci` falhar com `ENOTEMPTY` ou `EPERM`, espere e tente de novo uma vez; se falhar de novo, responda `BLOCKED`. Os comandos só de `./internal/etl/...` não precisam do `dist`.
 - Só os arquivos listados em **Files** da tarefa. Precisou de outro (um teste antigo que quebra, por exemplo), mexa e justifique no relatório.
-- Saída descartável (logs de teste, binários de benchmark, mensagem de commit) vai para `C:\Users\jonyd\AppData\Local\Temp\claude\726f2d22b912b591\73d70bbb-4636-411c-b236-40dc17e69d2d\scratchpad\verificador-task<N>\`, nunca para a raiz do scratchpad. Nada que precise sobreviver fica só lá.
+- Saída descartável (logs de teste, binários de benchmark, mensagem de commit) vai para `<scratchpad>\verificador-task<N>\`, nunca para a raiz do scratchpad. Nada que precise sobreviver fica só lá.
 - Nunca apague, mova nem limpe arquivos fora da worktree e da sua pasta do scratchpad.
 
 ## Dados
@@ -42,7 +42,7 @@ Na raiz da worktree, com a saída em arquivo na sua pasta do scratchpad (leia s�
 
 ```
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01YKHKdzvxGBDhYx5JAnxJoZ
+Claude-Session: https://claude.ai/code/<sessão>
 ```
 
 - Crie o arquivo da mensagem com a ferramenta Write na sua pasta do scratchpad e use `git -C <worktree> commit -F <caminho>`: heredoc e `$(...)` podem ser recusados.
@@ -60,6 +60,6 @@ Claude-Session: https://claude.ai/code/session_01YKHKdzvxGBDhYx5JAnxJoZ
 
 ## Relatório
 
-- Relatório completo em `C:\Users\jonyd\Projetos\eprocia\.orquestracao\verificador\relatorio-task<N>.txt` (nunca `.md`): o que mudou por arquivo, os testes novos com a falha vista antes e o resultado depois, a saída decisiva do gate, desvios do plano e por quê, e preocupações.
+- Relatório completo em `<repo>\.orquestracao\verificador\relatorio-task<N>.txt` (nunca `.md`): o que mudou por arquivo, os testes novos com a falha vista antes e o resultado depois, a saída decisiva do gate, desvios do plano e por quê, e preocupações.
 - Resposta final em no máximo 15 linhas: status (`DONE`, `DONE_WITH_CONCERNS`, `NEEDS_CONTEXT` ou `BLOCKED`), hash do commit, uma linha de testes, preocupações e o caminho do relatório.
 - Faltou informação para decidir: pare e responda `NEEDS_CONTEXT` com a pergunta exata. Travou: `BLOCKED` com o motivo.

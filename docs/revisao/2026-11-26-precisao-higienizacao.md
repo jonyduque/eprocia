@@ -62,7 +62,7 @@ Medidas sobre a saída atual da Máxima (4.746.917 bytes, sem o que o H7 já tro
 ### Como foi medido
 
 - **Código:** a linha de base é o commit baec106 (sem a H11); a medição "depois" é o commit 8ddfbb3 (H11 com as duas rodadas de otimização). As duas rodaram nos mesmos 11 ZIPs reais (zip01 a zip11), com a mesma pasta de saída e o mesmo cache de páginas, então o texto antes da limpeza é idêntico nos dois lados.
-- **Medidor:** `internal/etl/medir_higienizacao_test.go`, que atribui cada linha tirada pela Máxima a uma regra, agora com a `H11_conferencia`, e confere a saída contra a produção.
+- **Medidor:** `internal/etl/medir_higienizacao_test.go` (na branch apagada), que atribui cada linha tirada pela Máxima a uma regra, agora com a `H11_conferencia`, e confere a saída contra a produção.
 - **Base própria:** os números abaixo vêm dessa nova linha de base, não das tabelas de 2026-11-26 acima. Os totais das duas medições não são comparáveis entre si, porque o medidor foi refeito; a comparação vale entre as duas fases desta medição.
 - **Privacidade:** como no resto do relatório, só contagens, taxas e categorias. Os textos, a amostra e os rótulos encontrados ficam fora do repositório.
 

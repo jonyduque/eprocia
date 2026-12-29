@@ -12,7 +12,7 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-01-higienizacao-verificador-design.md` (commit 317aae9).
 
-**Regras do implementador:** `docs/superpowers/plans/2026-12-01-higienizacao-verificador-regras.md` (worktree `C:\Users\jonyd\Projetos\eprocia\.worktrees\verificador`, branch `specs/codigo-verificador`).
+**Regras do implementador:** `docs/superpowers/plans/2026-12-01-higienizacao-verificador-regras.md` (worktree `<repo>\.worktrees\verificador`, branch `specs/codigo-verificador`).
 
 ## Global Constraints
 
