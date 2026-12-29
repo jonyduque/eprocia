@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 )
@@ -32,11 +33,36 @@ var esperaRenomear = 200 * time.Millisecond
 // certo. Só para teste.
 var aoGravarTeste func()
 
+// antesDaEscrita, quando não nil, é chamado com a geração da cópia depois de
+// tirá-la e antes de travar escritaMu. Só para teste.
+var antesDaEscrita func(ger uint64)
+
+// resultado de uma gravação terminada.
+type resultado struct {
+	ger uint64
+	err error
+}
+
 // Gravador escreve o tipos.json de forma atômica (temporário na mesma pasta,
 // Sync, Close e rename por cima). Escritas não se sobrepõem: escritaMu.
+//
+// Cada cópia leva a geração do catálogo em que foi tirada. Uma cópia de
+// geração menor que terminada não é escrita: a operação dela recebe o
+// resultado da primeira gravação terminada de geração maior ou igual.
+//
+// Ordem dos locks: Catalogo.mu antes de pendMu, escritaMu antes de pendMu;
+// nunca escritaMu com Catalogo.mu travado, nem outro lock com pendMu travado.
 type Gravador struct {
 	arquivo   string
 	escritaMu sync.Mutex
+	// Sob escritaMu: a maior geração cuja gravação terminou (bem ou com erro)
+	// e os resultados das gravações, na ordem em que terminaram.
+	terminada  uint64
+	resultados []resultado
+	// Sob pendMu: quantas operações ainda vão ler o resultado de cada
+	// geração. A operação se registra sob Catalogo.mu, ao tirar a cópia.
+	pendMu    sync.Mutex
+	pendentes map[uint64]int
 }
 
 // arquivoGravado é o formato do tipos.json na escrita.
@@ -62,13 +88,79 @@ func NovoGravador(arquivo string) *Gravador {
 			slog.Warn("não foi possível apagar um temporário do catálogo de tipos", "erro", erroSemCaminho(err))
 		}
 	}
-	return &Gravador{arquivo: arquivo}
+	return &Gravador{arquivo: arquivo, pendentes: map[uint64]int{}}
 }
 
-// escrever grava a cópia. Falhando, apaga o temporário e devolve o erro.
-func (g *Gravador) escrever(a arquivoGravado) error {
+// errResultadoPerdido não deve acontecer: a poda guarda os resultados de que
+// uma operação pendente precisa. Erro, e não nil, para a tela nunca mostrar
+// "Salvo" sem saber.
+var errResultadoPerdido = errors.New("resultado da gravação do catálogo de tipos não encontrado")
+
+// marcarPendente registra que a operação da geração ger vai ler o resultado.
+// Chamar com Catalogo.mu travado, no trecho que tira a cópia.
+func (g *Gravador) marcarPendente(ger uint64) {
+	g.pendMu.Lock()
+	g.pendentes[ger]++
+	g.pendMu.Unlock()
+}
+
+// gravar escreve a cópia da geração ger pela regra das gerações e devolve o
+// resultado. pendente: a geração foi registrada por marcarPendente e é lida
+// aqui. Não chamar com Catalogo.mu travado.
+func (g *Gravador) gravar(a arquivoGravado, ger uint64, pendente bool) error {
+	if antesDaEscrita != nil {
+		antesDaEscrita(ger)
+	}
 	g.escritaMu.Lock()
 	defer g.escritaMu.Unlock()
+	var err error
+	if ger < g.terminada {
+		err = g.resultadoDeLocked(ger)
+	} else {
+		err = g.escreverLocked(a)
+		g.terminada = ger
+		g.resultados = append(g.resultados, resultado{ger: ger, err: err})
+	}
+	g.pendMu.Lock()
+	if pendente {
+		if g.pendentes[ger]--; g.pendentes[ger] <= 0 {
+			delete(g.pendentes, ger)
+		}
+	}
+	g.podarLocked()
+	g.pendMu.Unlock()
+	return err
+}
+
+// resultadoDeLocked devolve o resultado da primeira gravação terminada, na
+// ordem de término, de geração maior ou igual a ger. Chamar com escritaMu.
+func (g *Gravador) resultadoDeLocked(ger uint64) error {
+	for _, r := range g.resultados {
+		if r.ger >= ger {
+			return r.err
+		}
+	}
+	return errResultadoPerdido
+}
+
+// podarLocked apaga os resultados que nenhuma operação pendente vai ler: os
+// de geração menor que a menor pendente, ou todos sem pendente. Chamar com
+// escritaMu e pendMu.
+func (g *Gravador) podarLocked() {
+	if len(g.pendentes) == 0 {
+		g.resultados = nil
+		return
+	}
+	menor := uint64(1<<64 - 1)
+	for ger := range g.pendentes {
+		menor = min(menor, ger)
+	}
+	g.resultados = slices.DeleteFunc(g.resultados, func(r resultado) bool { return r.ger < menor })
+}
+
+// escreverLocked grava a cópia. Falhando, apaga o temporário e devolve o
+// erro. Chamar com escritaMu.
+func (g *Gravador) escreverLocked(a arquivoGravado) error {
 	dados, err := json.MarshalIndent(a, "", "  ")
 	if err != nil {
 		return err
@@ -178,12 +270,12 @@ func (c *Catalogo) disparar() {
 		c.mu.Unlock()
 		return
 	}
-	copia, g := c.copiaLocked(), c.gravador
+	copia, ger, g := c.copiaLocked(), c.geracao, c.gravador
 	c.sujo = false
 	c.escrevendo.Add(1)
 	c.mu.Unlock()
 	defer c.escrevendo.Done()
-	if err := g.escrever(copia); err != nil {
+	if err := g.gravar(copia, ger, false); err != nil {
 		slog.Warn("não foi possível gravar o catálogo de tipos", "erro", erroSemCaminho(err))
 		c.mu.Lock()
 		c.sujo = true
@@ -203,25 +295,36 @@ func (c *Catalogo) verificarLocked() error {
 	return nil
 }
 
+// mudarLocked conta uma mudança de memória e devolve a geração dela. Chamar
+// com c.mu.
+func (c *Catalogo) mudarLocked() uint64 {
+	c.geracao++
+	return c.geracao
+}
+
 // gravarAgora termina uma operação imediata cuja mudança já está na memória
-// (c.mu travado ao entrar, solto ao sair): cancela o debounce, grava tudo fora
-// do mutex e, na falha, chama desfazer sob o mutex, reagenda o debounce e
-// devolve o erro. Em modo só memória não grava.
-func (c *Catalogo) gravarAgora(desfazer func()) error {
+// na geração atual (c.mu travado ao entrar, solto ao sair): cancela o
+// debounce, tira a cópia e registra o pendente, grava fora do mutex e, com
+// erro, chama desfazer sob o mutex, reagenda o debounce e devolve o erro.
+// desfazer devolve true quando mudou a memória. Em modo só memória não grava.
+func (c *Catalogo) gravarAgora(desfazer func() bool) error {
 	if c.soMemoria {
 		c.mu.Unlock()
 		return nil
 	}
 	c.pararTimerLocked()
-	copia, g := c.copiaLocked(), c.gravador
+	copia, ger, g := c.copiaLocked(), c.geracao, c.gravador
 	c.sujo = false
+	g.marcarPendente(ger)
 	c.escrevendo.Add(1)
 	c.mu.Unlock()
 	defer c.escrevendo.Done()
-	err := g.escrever(copia)
+	err := g.gravar(copia, ger, true)
 	if err != nil {
 		c.mu.Lock()
-		desfazer()
+		if desfazer() {
+			c.mudarLocked()
+		}
 		c.sujo = true
 		c.agendarLocked()
 		c.mu.Unlock()
@@ -250,8 +353,16 @@ func (c *Catalogo) SalvarPadrao(codigo string) error {
 		c.mu.Unlock()
 		return ErrPadraoCheio
 	}
+	ger := c.mudarLocked()
 	c.padrao[cod] = true
-	return c.gravarAgora(func() { delete(c.padrao, cod) })
+	c.mudPadrao[cod] = ger
+	return c.gravarAgora(func() bool {
+		if !c.padrao[cod] || c.mudPadrao[cod] != ger {
+			return false
+		}
+		delete(c.padrao, cod)
+		return true
+	})
 }
 
 // ExcluirPadrao tira o código da lista padrão, gravando na hora. Não toca os
@@ -270,8 +381,16 @@ func (c *Catalogo) ExcluirPadrao(codigo string) error {
 		c.mu.Unlock()
 		return nil
 	}
+	ger := c.mudarLocked()
 	delete(c.padrao, cod)
-	return c.gravarAgora(func() { c.padrao[cod] = true })
+	c.mudPadrao[cod] = ger
+	return c.gravarAgora(func() bool {
+		if c.padrao[cod] || c.mudPadrao[cod] != ger {
+			return false
+		}
+		c.padrao[cod] = true
+		return true
+	})
 }
 
 // Esquecer tira o código dos vistos, gravando na hora; na lista padrão ele
@@ -288,9 +407,17 @@ func (c *Catalogo) Esquecer(codigo string) error {
 		c.mu.Unlock()
 		return nil
 	}
+	ger := c.mudarLocked()
 	delete(c.vistos, cod)
+	c.mudVisto[cod] = ger
 	guardado := *v
-	return c.gravarAgora(func() { c.vistos[cod] = &guardado })
+	return c.gravarAgora(func() bool {
+		if _, ok := c.vistos[cod]; ok || c.mudVisto[cod] != ger {
+			return false
+		}
+		c.vistos[cod] = &guardado
+		return true
+	})
 }
 
 // Fechar grava o que está pendente e passa a recusar as operações que gravam;
@@ -313,10 +440,10 @@ func (c *Catalogo) Fechar() error {
 		c.mu.Unlock()
 		return nil
 	}
-	copia, g := c.copiaLocked(), c.gravador
+	copia, ger, g := c.copiaLocked(), c.geracao, c.gravador
 	c.sujo = false
 	c.mu.Unlock()
-	err := g.escrever(copia)
+	err := g.gravar(copia, ger, false)
 	if err != nil {
 		c.mu.Lock()
 		c.sujo = true

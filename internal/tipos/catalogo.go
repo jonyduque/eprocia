@@ -52,6 +52,15 @@ type Catalogo struct {
 	sujo       bool
 	timer      *time.Timer
 	escrevendo sync.WaitGroup
+
+	// Gerações (gravador.go). geracao sobe a cada mudança de memória;
+	// mudPadrao e mudVisto guardam, por código, a geração da última operação
+	// que o pôs ou tirou da lista padrão e do último Registrar ou Esquecer
+	// dele. O desfazer de uma operação que falhou só age se ela ainda é a
+	// última a ter mexido no código.
+	geracao   uint64
+	mudPadrao map[string]uint64
+	mudVisto  map[string]uint64
 }
 
 // NovoCatalogo cria o catálogo a partir do que a carga devolveu. Copia os
@@ -64,6 +73,8 @@ func NovoCatalogo(d Dados, o Opcoes) *Catalogo {
 		soMemoria: o.SoMemoria,
 		agora:     o.Agora,
 		atraso:    o.Atraso,
+		mudPadrao: map[string]uint64{},
+		mudVisto:  map[string]uint64{},
 	}
 	if c.agora == nil {
 		c.agora = time.Now
@@ -88,6 +99,7 @@ func (c *Catalogo) Registrar(codigos []string) (novo bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	hoje := c.agora().Format("2006-01-02")
+	ger := c.geracao + 1
 	contado := map[string]bool{}
 	for _, cod := range codigos {
 		if !CodigoRegistravel(cod) || contado[cod] {
@@ -104,10 +116,12 @@ func (c *Catalogo) Registrar(codigos []string) (novo bool) {
 		}
 		v.Vezes++
 		v.VistoEm = hoje
+		c.mudVisto[cod] = ger
 	}
 	if len(contado) == 0 {
 		return false
 	}
+	c.geracao = ger
 	c.cortarLocked()
 	c.sujo = true
 	c.agendarLocked()
