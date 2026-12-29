@@ -42,7 +42,6 @@ Na raiz da worktree, com a saída em arquivo na sua pasta do scratchpad (leia s�
 
 ```
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/<sessão>
 ```
 
 - Crie o arquivo da mensagem com a ferramenta Write na sua pasta do scratchpad e use `git -C <worktree> commit -F <caminho>`: heredoc e `$(...)` podem ser recusados.

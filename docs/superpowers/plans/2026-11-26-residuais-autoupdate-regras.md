@@ -4,7 +4,7 @@ Valem para todo implementador e revisor de `docs/superpowers/plans/2026-11-26-re
 
 ## Onde trabalhar
 
-- Worktree `C:\Users\jonyd\Projetos\eprocia\.worktrees\residuais-autoupdate`, branch `fix/residuais-autoupdate`. Use caminhos absolutos: o cwd volta ao início entre chamadas.
+- Worktree `<repo>\.worktrees\residuais-autoupdate`, branch `fix/residuais-autoupdate`. Use caminhos absolutos: o cwd volta ao início entre chamadas.
 - A worktree não tem `frontend/dist`. Antes do primeiro `go test`, `go vet` ou `wails generate module`, rode em `frontend`: `npm ci` e depois `npm run build`. Sem isso `main.go` não compila. Se o `npm ci` falhar com `ENOTEMPTY` ou `EPERM`, outro processo pode estar mexendo em `node_modules`: espere e tente de novo uma vez; se falhar de novo, responda `BLOCKED`.
 - Só os arquivos listados em **Files** da tarefa. Precisou de outro (um teste antigo que quebra pela mudança, por exemplo), mexa e justifique no relatório.
 - Pode haver um arquivo `internal/etl/zz_*_test.go` de outra frente (medidor temporário). Não o edite, não o apague, não o inclua em commit. Se ele quebrar a compilação do pacote, responda `BLOCKED` com a mensagem do compilador.
@@ -46,7 +46,6 @@ Rode na raiz da worktree, com a saída em arquivo no scratchpad (leia só o trec
 
 ```
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01YKHKdzvxGBDhYx5JAnxJoZ
 ```
 
 - `git add` só com os caminhos explícitos da tarefa. Nunca `git add -A`, `git add .` nem `git commit -a`.
