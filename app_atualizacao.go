@@ -238,6 +238,10 @@ func (a *App) opcoesAtualizacao() atualizacao.Opcoes {
 	}
 }
 
+// novoAtualizador é atualizacao.NovoAtualizador; os testes o trocam para
+// conferir o Ambiente montado por iniciarAtualizacao.
+var novoAtualizador = atualizacao.NovoAtualizador
+
 // iniciarAtualizacao cria o Atualizador (sem nenhuma consulta: a rede só é
 // usada a pedido do usuário) e, nos modos que trocam arquivos, apaga as
 // sobras de uma troca anterior. Chamada depois de iniciarFila.
@@ -260,9 +264,9 @@ func (a *App) iniciarAtualizacao(o atualizacao.Opcoes) {
 			a.Quit()
 		},
 		Emitir:   func(e atualizacao.Estado) { a.emitirEm(a.ctx, eventoAtualizacao, e) },
-		Gravador: historicoAtualizacao{a},
+		Gravador: gravadoresTroca{a},
 	}
-	a.atualizador = atualizacao.NovoAtualizador(o, amb)
+	a.atualizador = novoAtualizador(o, amb)
 	a.queue.SetAoFicarOciosa(a.atualizador.AoFicarOciosa)
 }
 
@@ -309,6 +313,7 @@ func (a *App) arranqueApos() {
 	}
 	// Só agora: o gravador novo apaga os temporários que o antigo deixou.
 	a.ligarHistoricoAdiado()
+	a.ligarTiposAdiado()
 	if a.queue != nil {
 		a.queue.Soltar()
 	}

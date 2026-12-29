@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 
+	"eprocia/internal/atualizacao"
 	"eprocia/internal/tipos"
 )
 
@@ -110,6 +111,77 @@ func (a *App) EsquecerTipo(codigo string) error {
 		return errors.New(msgCatalogoIndisponivel)
 	}
 	return traduzirErroTipos(a.tipos.Esquecer(codigo), "esquecer", msgTipoNaoEsquecido)
+}
+
+// ligarTiposAdiado cria, no processo novo da atualização, o gravador que
+// iniciarTipos adiou. Roda em arranqueApos, depois de o antigo sair: o
+// gravador novo apaga os tipos-*.tmp que o antigo deixou, e o registro feito
+// na espera vai ao disco. Sem pasta de dados (só memória), nada.
+func (a *App) ligarTiposAdiado() {
+	a.tiposMu.Lock()
+	defer a.tiposMu.Unlock()
+	if !a.tiposAdiado || a.tipos == nil {
+		return
+	}
+	a.tiposAdiado = false
+	a.tipos.LigarGravador(tipos.NovoGravador(a.tiposArquivo))
+}
+
+// tiposAtualizacao entrega o catálogo de tipos ao atualizacao.Ambiente:
+// fecha antes do reinício e reabre se o reinício falhar. Uma falha de
+// escrita não impede a troca: vai ao log e devolve nil.
+type tiposAtualizacao struct{ a *App }
+
+func (t tiposAtualizacao) Fechar() error {
+	if t.a.tipos == nil {
+		return nil
+	}
+	if err := t.a.tipos.Fechar(); err != nil {
+		slog.Warn("atualização: o catálogo de tipos não foi gravado", "erro", err)
+	}
+	return nil
+}
+
+func (t tiposAtualizacao) Reabrir() error {
+	if t.a.tipos == nil {
+		return nil
+	}
+	if err := t.a.tipos.Reabrir(); err != nil {
+		slog.Warn("atualização: o catálogo de tipos não foi reaberto", "erro", err)
+	}
+	return nil
+}
+
+// gravadoresTroca é o Ambiente.Gravador da atualização: fecha o histórico e
+// depois o catálogo de tipos, e no rollback reabre os dois na mesma ordem.
+type gravadoresTroca struct{ a *App }
+
+func (g gravadoresTroca) partes() []atualizacao.Gravador {
+	return []atualizacao.Gravador{historicoAtualizacao{g.a}, tiposAtualizacao{g.a}}
+}
+
+func (g gravadoresTroca) Fechar() error  { return fecharTodos(g.partes()) }
+func (g gravadoresTroca) Reabrir() error { return reabrirTodos(g.partes()) }
+
+// fecharTodos chama Fechar de cada um, na ordem, mesmo que um anterior
+// devolva erro; o erro vai ao log e a troca segue (nil).
+func fecharTodos(gs []atualizacao.Gravador) error {
+	for _, g := range gs {
+		if err := g.Fechar(); err != nil {
+			slog.Warn("atualização: um gravador não fechou", "erro", err)
+		}
+	}
+	return nil
+}
+
+// reabrirTodos é fecharTodos para o Reabrir do rollback.
+func reabrirTodos(gs []atualizacao.Gravador) error {
+	for _, g := range gs {
+		if err := g.Reabrir(); err != nil {
+			slog.Warn("atualização: um gravador não reabriu", "erro", err)
+		}
+	}
+	return nil
 }
 
 // traduzirErroTipos troca o erro do pacote tipos pelo texto fixo da tela;

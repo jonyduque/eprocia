@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -12,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"eprocia/internal/atualizacao"
 	"eprocia/internal/config"
 	"eprocia/internal/etl"
 	"eprocia/internal/tipos"
@@ -373,5 +376,303 @@ func TestSaveConfig_NormalizaOmitirTipos(t *testing.T) {
 	}
 	if !slices.Equal(gravado.OmitirTipos, quer) {
 		t.Errorf("config.json omitir_tipos = %v, quer %v", gravado.OmitirTipos, quer)
+	}
+}
+
+// lerTiposAgora lê o tipos.json para as esperas: um arquivo ausente, em uso
+// pelo rename ou inválido conta como "ainda não" (ok false).
+func lerTiposAgora(m *montagem) (padrao, vistos []string, ok bool) {
+	b, err := os.ReadFile(caminhoTipos(m))
+	if err != nil {
+		return nil, nil, false
+	}
+	var d struct {
+		Padrao []string `json:"padrao"`
+		Tipos  []struct {
+			Codigo string `json:"codigo"`
+		} `json:"tipos"`
+	}
+	if err := json.Unmarshal(b, &d); err != nil {
+		return nil, nil, false
+	}
+	for _, v := range d.Tipos {
+		vistos = append(vistos, v.Codigo)
+	}
+	return d.Padrao, vistos, true
+}
+
+func vistoNoArquivo(m *montagem, codigo string) bool {
+	_, vistos, ok := lerTiposAgora(m)
+	return ok && slices.Contains(vistos, codigo)
+}
+
+// capturarSlog troca o slog por um que grava num buffer e restaura o slog e
+// o pacote log no fim. O teste que a usa não roda com t.Parallel().
+func capturarSlog(t *testing.T) *bufferSeguro {
+	t.Helper()
+	antes, saida, flags := slog.Default(), log.Writer(), log.Flags()
+	t.Cleanup(func() {
+		slog.SetDefault(antes)
+		log.SetOutput(saida)
+		log.SetFlags(flags)
+	})
+	buf := &bufferSeguro{}
+	slog.SetDefault(slog.New(slog.NewTextHandler(buf, nil)))
+	return buf
+}
+
+const (
+	linhaTiposNaoGravado     = "atualização: o catálogo de tipos não foi gravado"
+	linhaHistoricoNaoGravado = "atualização: o histórico não foi gravado"
+)
+
+// R3.8: no processo novo da atualização o catálogo carrega na partida, mas o
+// gravador só nasce depois de o antigo sair; o registro feito antes fica em
+// memória e vai ao disco então, e o tipos-*.tmp do antigo fica até lá.
+func TestTipos_AposAtualizarAdia(t *testing.T) {
+	m := montarTipos(t, cenario{apos: 4242, travaLivre: true})
+	tmp := filepath.Join(m.app.pastaDados, "tipos-123.tmp")
+	criarArquivo(t, tmp)
+
+	m.iniciar()
+	conferirSemente(t, m.app.GetTiposConhecidos())
+	m.app.aoVerTipos([]string{"EXTR"})
+	if tp, ok := tipoNaVisao(m.app.GetTiposConhecidos(), "EXTR"); !ok || tp.Vezes != 1 {
+		t.Fatalf("EXTR na memória = %+v, %v; quer vezes 1", tp, ok)
+	}
+	if err := m.app.SalvarTipoPadrao("CERT"); err == nil || err.Error() != msgCatalogoIndisponivel {
+		t.Fatalf("SalvarTipoPadrao antes de o antigo sair = %v; quer %q", err, msgCatalogoIndisponivel)
+	}
+	m.app.domPronto(nil)
+	continua(t, 500*time.Millisecond, "sem tipos.json e com o .tmp do antigo antes de ele sair", func() bool {
+		return !existe(caminhoTipos(m)) && existe(tmp)
+	})
+
+	close(m.f.liberaSair)
+	esperarAte(t, 3*time.Second, "o .tmp sumir e o tipos.json ter EXTR", func() bool {
+		return !existe(tmp) && vistoNoArquivo(m, "EXTR")
+	})
+	if err := m.app.SalvarTipoPadrao("CERT"); err != nil {
+		t.Fatalf("SalvarTipoPadrao depois de o antigo sair = %v", err)
+	}
+}
+
+func TestTipos_TrocaFechaEReabre(t *testing.T) {
+	m := montarTipos(t, cenario{})
+	m.iniciar()
+	ad := tiposAtualizacao{m.app}
+
+	m.app.aoVerTipos([]string{"EXTR"})
+	if err := ad.Fechar(); err != nil {
+		t.Fatalf("Fechar = %v", err)
+	}
+	if !vistoNoArquivo(m, "EXTR") {
+		t.Fatal("Fechar não gravou o EXTR pendente")
+	}
+	m.app.aoVerTipos([]string{"CERT"})
+	time.Sleep(1500 * time.Millisecond)
+	if vistoNoArquivo(m, "CERT") {
+		t.Fatal("o catálogo fechado pela troca gravou CERT")
+	}
+	if err := m.app.SalvarTipoPadrao("CERT"); err == nil || err.Error() != msgCatalogoIndisponivel {
+		t.Fatalf("SalvarTipoPadrao com o catálogo fechado = %v; quer %q", err, msgCatalogoIndisponivel)
+	}
+
+	if err := ad.Reabrir(); err != nil {
+		t.Fatalf("Reabrir = %v", err)
+	}
+	esperarAte(t, 1500*time.Millisecond, "o Reabrir gravar o CERT registrado na espera", func() bool {
+		return vistoNoArquivo(m, "CERT")
+	})
+	if err := m.app.SalvarTipoPadrao("CERT"); err != nil {
+		t.Fatalf("SalvarTipoPadrao depois do Reabrir = %v", err)
+	}
+	if padrao, _, ok := lerTiposAgora(m); !ok || !slices.Contains(padrao, "CERT") {
+		t.Fatalf("padrao no arquivo = %v (ok %v); quer CERT", padrao, ok)
+	}
+
+	t.Run("sem_catalogo", func(t *testing.T) {
+		ad := tiposAtualizacao{NewApp()}
+		if err := ad.Fechar(); err != nil {
+			t.Fatalf("Fechar sem catálogo = %v", err)
+		}
+		if err := ad.Reabrir(); err != nil {
+			t.Fatalf("Reabrir sem catálogo = %v", err)
+		}
+	})
+}
+
+func TestTipos_TrocaComFalhaSegue(t *testing.T) {
+	m := montarTipos(t, cenario{})
+	m.iniciar()
+	trocarTiposPorPasta(t, m)
+	buf := capturarSlog(t)
+	m.app.aoVerTipos([]string{"EXTR"})
+	ad := tiposAtualizacao{m.app}
+	if err := ad.Fechar(); err != nil {
+		t.Fatalf("Fechar com a escrita falhando = %v; quer nil (a troca segue)", err)
+	}
+	if !strings.Contains(buf.String(), linhaTiposNaoGravado) {
+		t.Fatalf("log sem %q; tem:\n%s", linhaTiposNaoGravado, buf.String())
+	}
+	if err := ad.Reabrir(); err != nil {
+		t.Fatalf("Reabrir = %v", err)
+	}
+}
+
+// gravadorFalso registra a ordem das chamadas e devolve o erro pedido.
+type gravadorFalso struct {
+	nome  string
+	erro  error
+	ordem *[]string
+}
+
+func (g gravadorFalso) Fechar() error {
+	*g.ordem = append(*g.ordem, "fechar "+g.nome)
+	return g.erro
+}
+
+func (g gravadorFalso) Reabrir() error {
+	*g.ordem = append(*g.ordem, "reabrir "+g.nome)
+	return g.erro
+}
+
+// R3.9: cada passo roda mesmo que o anterior devolva erro, na ordem dada, e
+// a composição devolve nil (a troca segue).
+func TestAtualizacao_GravadoresEmSequencia(t *testing.T) {
+	var ordem []string
+	falha := errors.New("falha no teste")
+	gs := []atualizacao.Gravador{
+		gravadorFalso{nome: "historico", erro: falha, ordem: &ordem},
+		gravadorFalso{nome: "tipos", erro: falha, ordem: &ordem},
+	}
+	if err := fecharTodos(gs); err != nil {
+		t.Fatalf("fecharTodos = %v; quer nil", err)
+	}
+	if err := reabrirTodos(gs); err != nil {
+		t.Fatalf("reabrirTodos = %v; quer nil", err)
+	}
+	quer := []string{"fechar historico", "fechar tipos", "reabrir historico", "reabrir tipos"}
+	if !slices.Equal(ordem, quer) {
+		t.Fatalf("ordem = %v; quer %v", ordem, quer)
+	}
+	if got := (gravadoresTroca{NewApp()}).partes(); len(got) != 2 {
+		t.Fatalf("partes = %d; quer 2", len(got))
+	} else {
+		if _, ok := got[0].(historicoAtualizacao); !ok {
+			t.Errorf("primeira parte = %T; quer historicoAtualizacao", got[0])
+		}
+		if _, ok := got[1].(tiposAtualizacao); !ok {
+			t.Errorf("segunda parte = %T; quer tiposAtualizacao", got[1])
+		}
+	}
+}
+
+func TestAtualizacao_GravadorFechaOsDois(t *testing.T) {
+	t.Run("os_dois_gravam", func(t *testing.T) {
+		m := montarTipos(t, cenario{})
+		ligarHistoricoNaConfig(m)
+		hist := arquivoHistoricoDe(m)
+		m.iniciar()
+		zip := filepath.Join(t.TempDir(), "a.zip")
+		id := adicionarETerminar(t, m.app, zip)
+		m.app.aoVerTipos([]string{"EXTR"})
+
+		g := gravadoresTroca{m.app}
+		if err := g.Fechar(); err != nil {
+			t.Fatalf("Fechar = %v", err)
+		}
+		if got := carregados(t, hist); !caminhosIguais(got, zip) {
+			t.Fatalf("historico.json = %v; quer [%s]", got, zip)
+		}
+		if !vistoNoArquivo(m, "EXTR") {
+			t.Fatal("tipos.json sem EXTR depois do Fechar")
+		}
+		eh, et := lerEstado(t, hist), lerEstado(t, caminhoTipos(m))
+		m.app.RemoveQueueItem(id)
+		m.app.aoVerTipos([]string{"CERT"})
+		time.Sleep(1500 * time.Millisecond)
+		if !mesmoEstado(t, hist, eh) {
+			t.Fatal("o histórico fechado gravou")
+		}
+		if !mesmoEstado(t, caminhoTipos(m), et) {
+			t.Fatal("o catálogo fechado gravou")
+		}
+
+		if err := g.Reabrir(); err != nil {
+			t.Fatalf("Reabrir = %v", err)
+		}
+		esperarAte(t, 2*time.Second, "os dois gravarem depois do Reabrir", func() bool {
+			got, ok := carregadosAgora(hist)
+			return ok && len(got) == 0 && vistoNoArquivo(m, "CERT")
+		})
+	})
+
+	t.Run("historico_falha", func(t *testing.T) {
+		m := montarTipos(t, cenario{})
+		ligarHistoricoNaConfig(m)
+		hist := arquivoHistoricoDe(m)
+		m.iniciar()
+		if err := os.Remove(hist); err != nil && !errors.Is(err, os.ErrNotExist) {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(hist, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		buf := capturarSlog(t)
+		adicionarETerminar(t, m.app, filepath.Join(t.TempDir(), "a.zip"))
+		m.app.aoVerTipos([]string{"EXTR"})
+		if err := (gravadoresTroca{m.app}).Fechar(); err != nil {
+			t.Fatalf("Fechar = %v", err)
+		}
+		if !strings.Contains(buf.String(), linhaHistoricoNaoGravado) {
+			t.Fatalf("log sem %q; tem:\n%s", linhaHistoricoNaoGravado, buf.String())
+		}
+		if !vistoNoArquivo(m, "EXTR") {
+			t.Fatal("o catálogo não gravou depois da falha do histórico")
+		}
+		et := lerEstado(t, caminhoTipos(m))
+		m.app.aoVerTipos([]string{"CERT"})
+		time.Sleep(1500 * time.Millisecond)
+		if !mesmoEstado(t, caminhoTipos(m), et) {
+			t.Fatal("o catálogo não ficou fechado depois da falha do histórico")
+		}
+	})
+
+	t.Run("tipos_falha", func(t *testing.T) {
+		m := montarTipos(t, cenario{})
+		ligarHistoricoNaConfig(m)
+		hist := arquivoHistoricoDe(m)
+		m.iniciar()
+		trocarTiposPorPasta(t, m)
+		buf := capturarSlog(t)
+		zip := filepath.Join(t.TempDir(), "a.zip")
+		adicionarETerminar(t, m.app, zip)
+		m.app.aoVerTipos([]string{"EXTR"})
+		if err := (gravadoresTroca{m.app}).Fechar(); err != nil {
+			t.Fatalf("Fechar = %v", err)
+		}
+		if !strings.Contains(buf.String(), linhaTiposNaoGravado) {
+			t.Fatalf("log sem %q; tem:\n%s", linhaTiposNaoGravado, buf.String())
+		}
+		if got := carregados(t, hist); !caminhosIguais(got, zip) {
+			t.Fatalf("historico.json = %v; quer [%s]", got, zip)
+		}
+	})
+}
+
+// A ligação no Ambiente não pode ficar só no histórico.
+func TestAtualizacao_AmbienteUsaOsDois(t *testing.T) {
+	antes := novoAtualizador
+	t.Cleanup(func() { novoAtualizador = antes })
+	var amb atualizacao.Ambiente
+	novoAtualizador = func(o atualizacao.Opcoes, a atualizacao.Ambiente) *atualizacao.Atualizador {
+		amb = a
+		return antes(o, a)
+	}
+	m := montarTipos(t, cenario{})
+	m.iniciar()
+	if _, ok := amb.Gravador.(gravadoresTroca); !ok {
+		t.Fatalf("Ambiente.Gravador = %T; quer gravadoresTroca", amb.Gravador)
 	}
 }
