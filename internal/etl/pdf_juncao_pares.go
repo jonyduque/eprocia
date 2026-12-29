@@ -126,12 +126,18 @@ func casaPedaco(o, n string, tipo tipoPar) (bool, int) {
 // a distância de edição ≤ 1, ou ≤ 2 quando n tem 7+ runas (11.2.2). Os
 // pedaços já vêm normalizados (NFC, minúsculas, sem acento).
 func casaAproximado(o, n string) bool {
-	if temDigito(o) || temDigito(n) || utf8.RuneCountInString(o) < 4 {
+	ro := utf8.RuneCountInString(o)
+	if ro < 4 || temDigito(o) || temDigito(n) {
 		return false
 	}
+	rn := utf8.RuneCountInString(n)
 	limite := 1
-	if utf8.RuneCountInString(n) >= 7 {
+	if rn >= 7 {
 		limite = 2
+	}
+	// A distância é pelo menos a diferença de tamanho: sem o Levenshtein.
+	if ro-rn > limite || rn-ro > limite {
+		return false
 	}
 	return distanciaEdicao(o, n) <= limite
 }

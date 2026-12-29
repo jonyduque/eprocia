@@ -424,6 +424,7 @@ func TestAproxOraculo(t *testing.T) {
 		{"assinadu", "assinado", true}, {"asinado", "assinado", true}, {"assinadoo", "assinado", true},
 		{"asinadu", "assinado", true}, {"asinadu", "assinad", true}, {"asnadu", "assinad", false},
 		{"pazo", "prazo", true}, {"pazu", "prazo", false}, {"azo", "prazo", false}, {"lei", "leis", false},
+		{"prazxx", "prazos", false}, {"asinad", "assinado", true},
 		{"item7", "itemx", false}, {"itemx", "item7", false}, {"2025", "2026", false},
 	} {
 		if got := aproxOraculo(c.o, c.n); got != c.ok {

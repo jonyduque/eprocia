@@ -133,6 +133,8 @@ func TestCasaAproximado(t *testing.T) {
 		{"pazu", "prazo", false},        // 2 com nativo de 5 letras
 		{"azo", "prazo", false},         // OCR com 3 letras
 		{"lei", "leis", false},          // OCR com 3 letras, distância 1
+		{"prazxx", "prazos", false},     // 2 com nativo de 6 letras: o limite 2 começa em 7
+		{"asinad", "assinado", true},    // 2, OCR com 6 letras: o limite vem do nativo (8)
 		{"item7", "itemx", false},       // dígito no OCR
 		{"itemx", "item7", false},       // dígito no nativo
 		{"2025", "2026", false},         // dígitos
