@@ -708,11 +708,54 @@ func TestTipos_BindingsDuranteOInicio(t *testing.T) {
 		default:
 		}
 		_ = m.app.GetTiposConhecidos()
-		_ = m.app.SalvarTipoPadrao("EXTR")
-		_ = m.app.ExcluirTipoPadrao("EXTR")
-		_ = m.app.EsquecerTipo("EXTR")
+		// Início normal (apos 0): nenhuma resposta fala de atualização.
+		for _, err := range []error{
+			m.app.SalvarTipoPadrao("EXTR"), m.app.ExcluirTipoPadrao("EXTR"), m.app.EsquecerTipo("EXTR"),
+		} {
+			if err != nil && err.Error() == msgCatalogoIndisponivel {
+				t.Fatalf("início normal respondeu %q", err)
+			}
+		}
 		m.app.aoVerTipos([]string{"CERT"})
 		_ = tiposAtualizacao{m.app}.Reabrir()
+	}
+}
+
+// Num início normal, o catálogo publicado já tem o gravador: o binding que
+// chega logo depois do Store grava. No processo novo da atualização, o
+// gravador fica adiado e a resposta é a da atualização.
+func TestTipos_GravadorLigadoAoPublicar(t *testing.T) {
+	for _, c := range []struct {
+		nome string
+		apos int
+		quer string
+	}{
+		{"inicio_normal", 0, ""},
+		{"apos_atualizar", 4242, msgCatalogoIndisponivel},
+	} {
+		t.Run(c.nome, func(t *testing.T) {
+			m := montarTipos(t, cenario{apos: c.apos})
+			antes := publicarTipos
+			t.Cleanup(func() { publicarTipos = antes })
+			chamou := false
+			var err error
+			publicarTipos = func(a *App, cat *tipos.Catalogo) {
+				antes(a, cat)
+				chamou = true
+				err = a.SalvarTipoPadrao("EXTR")
+			}
+			m.app.iniciarTipos()
+			if !chamou {
+				t.Fatal("iniciarTipos não passou por publicarTipos")
+			}
+			got := ""
+			if err != nil {
+				got = err.Error()
+			}
+			if got != c.quer {
+				t.Errorf("SalvarTipoPadrao logo depois de publicar = %q, quer %q", got, c.quer)
+			}
+		})
 	}
 }
 

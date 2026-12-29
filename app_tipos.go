@@ -54,9 +54,11 @@ func (a *App) iniciarTipos() {
 		cat = tipos.NovoCatalogo(d, tipos.Opcoes{Protegido: protegido})
 	}
 	// O Wails roda o startup numa goroutine enquanto a página carrega: os
-	// bindings podem ler a.tipos agora mesmo, por isso ele é atômico. tiposMu
-	// guarda só tiposAdiado e a ligação do gravador.
-	a.tipos.Store(cat)
+	// bindings podem ler a.tipos agora mesmo, por isso ele é atômico. Num
+	// início normal o gravador é ligado antes de publicar, ou um binding no
+	// meio receberia ErrSemGravador (mensagem da atualização). tiposMu guarda
+	// tiposAdiado e a ligação do gravador; o Store fica dentro dele para que
+	// ligarTiposAdiado nunca veja tiposAdiado sem o catálogo.
 	a.tiposMu.Lock()
 	if arquivo != "" {
 		if a.apos == 0 {
@@ -65,11 +67,16 @@ func (a *App) iniciarTipos() {
 			a.tiposAdiado = true
 		}
 	}
+	publicarTipos(a, cat)
 	a.tiposMu.Unlock()
 	if a.pipeline != nil {
 		a.pipeline.AoVerTipos = a.aoVerTipos
 	}
 }
+
+// publicarTipos torna o catálogo visível aos bindings e ao gancho; os testes
+// a trocam para chamar um binding logo depois.
+var publicarTipos = func(a *App, cat *tipos.Catalogo) { a.tipos.Store(cat) }
 
 // aoVerTipos é o gancho do pipeline: registra os códigos e, se algum é novo,
 // emite o evento depois de Registrar voltar, sem lock do App nem do catálogo.
