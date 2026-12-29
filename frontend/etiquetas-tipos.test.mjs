@@ -293,8 +293,14 @@ test('D9 e campo: a frase do corte entra no anúncio do "omitido"', () => {
   assert.match(h, /return true;/);
   assert.match(h, /if \(!r\.ok\) \{[\s\S]*?return false;/);
   const ad = corpo(s, 'async function adicionar(');
-  // O anúncio usa o código como o Go vai guardá-lo (EXTR, não extr).
-  assert.match(ad, /gravarOmitir\(\[\.\.\.\(config\.omitir_tipos \?\? \[\]\), codigo\], fraseComCorte\(anuncioOmitido\(maiusculasDoGo\(codigo\)\), corte\)\)/);
+  // O anúncio usa o código que o Go devolveu (EXTR, não extr): o gravarOmitir
+  // não anuncia (frase ''), e o "omitido" vai depois do recarregarConfig.
+  assert.match(ad, /gravarOmitir\(\[\.\.\.\(config\.omitir_tipos \?\? \[\]\), codigo\], ''\)/);
+  const k = ad.indexOf('const gravado = ');
+  assert.ok(k > ad.indexOf('await recarregarConfig()'), 'gravado antes do recarregarConfig');
+  const anuncio = ad.indexOf('anunciar(fraseComCorte(anuncioOmitido(gravado), corte));');
+  assert.ok(anuncio > k, 'anúncio do omitido sem o código gravado');
+  assert.doesNotMatch(etiquetas, /maiusculasDoGo/);
   // Código novo: o campo só é limpo depois do gravarOmitir que deu certo.
   const i = ad.indexOf('if (!ok) return;');
   assert.ok(i > 0, 'adicionar sem "if (!ok) return;"');

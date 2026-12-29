@@ -30,7 +30,6 @@ import {
   fraseComCorte,
   criarAberturas,
   aplicarAcao,
-  maiusculasDoGo,
 } from './src/lib/tipos.js';
 import {
   TIPOS,
@@ -470,10 +469,12 @@ test('criarAberturas: só a abertura mais nova vale', () => {
 });
 
 test('depoisDaAcao: remover de etiqueta que virou vista ou padrão a mantém inativa (spec §4)', () => {
+  // O X mudou de efeito (esquecer ou excluir da lista padrão): foco no salvar
+  // (spec §5.2; sem salvar, o componente cai no código).
   for (const atual of [et('ZZZ', false, 1, '2026-12-29'), et('ZZZ', true)]) {
     const r = depoisDaAcao(atual, 'remover', false);
     assert.strictEqual(r.etiqueta, atual);
-    assert.equal(r.foco, 'clicado');
+    assert.equal(r.foco, 'salvar');
   }
 });
 
@@ -485,7 +486,7 @@ test('aplicarAcao: o resultado vale sobre a etiqueta atual da lista, não a do c
   assert.deepEqual(r.lista.map((x) => x.codigo), ['COMP', 'ZZZ']);
   assert.strictEqual(r.etiqueta, vista);
   assert.equal(tipoEtiqueta(r.etiqueta), 'visto');
-  assert.equal(r.foco, 'clicado');
+  assert.equal(r.foco, 'salvar');
   // Sem mudança no meio: some, como antes.
   r = aplicarAcao([et('COMP', true), et('ZZZ', false)], 'ZZZ', 'remover', false);
   assert.deepEqual(r.lista.map((x) => x.codigo), ['COMP']);
@@ -506,12 +507,4 @@ test('aplicarAcao: o resultado vale sobre a etiqueta atual da lista, não a do c
   assert.strictEqual(r.lista, lista);
   assert.strictEqual(r.etiqueta, atual);
   assert.equal(r.foco, 'clicado');
-});
-
-test('maiusculasDoGo: maiúsculas como o strings.ToUpper do Go (anúncio do Adicionar)', () => {
-  assert.equal(maiusculasDoGo('extr'), 'EXTR');
-  assert.equal(maiusculasDoGo('Petição'), 'PETIÇÃO');
-  // O toUpperCase faz ß virar SS; o Go guarda ß.
-  assert.equal(maiusculasDoGo('straße'), 'STRAßE');
-  assert.equal(anuncioOmitido(maiusculasDoGo('extr')), anuncioOmitido('EXTR'));
 });

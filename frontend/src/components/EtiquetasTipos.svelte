@@ -26,7 +26,6 @@
     juntarTipos,
     entradaOutroCodigo,
     fraseComCorte,
-    maiusculasDoGo,
     mesmoCodigo
   } from '../lib/tipos.js';
   import {
@@ -228,7 +227,9 @@
         }
         return;
       }
-      const ok = await gravarOmitir([...(config.omitir_tipos ?? []), codigo], fraseComCorte(anuncioOmitido(maiusculasDoGo(codigo)), corte));
+      // Sem frase no gravarOmitir: o "omitido" sai com o código que o Go
+      // devolveu (em maiúsculas), depois do recarregarConfig.
+      const ok = await gravarOmitir([...(config.omitir_tipos ?? []), codigo], '');
       if (!ok) return;
       await recarregarConfig();
       await tick();
@@ -237,6 +238,7 @@
         lista = [...lista, { codigo: gravado, padrao: false, vezes: 0, visto_em: '' }];
       }
       porAVista(gravado);
+      anunciar(fraseComCorte(anuncioOmitido(gravado), corte));
       texto = '';
       fraseCorte = corte;
     } finally {

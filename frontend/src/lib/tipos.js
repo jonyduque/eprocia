@@ -47,18 +47,6 @@ export function motivoInvalido(texto) {
   return '';
 }
 
-// Maiúsculas como o strings.ToUpper do Go (config.NormalizarTipos), para
-// anunciar o código como ele vai ser guardado: o caractere cujo toUpperCase
-// vira mais de um (ß vira SS) fica como está, como no Go.
-export function maiusculasDoGo(c) {
-  return [...String(c ?? '')]
-    .map((ch) => {
-      const u = ch.toUpperCase();
-      return [...u].length === 1 ? u : ch;
-    })
-    .join('');
-}
-
 export function mesmoCodigo(a, b) {
   return String(a).toUpperCase() === String(b).toUpperCase();
 }
@@ -147,8 +135,9 @@ export function acrescentarNovos(lista, visao, omitir) {
 
 // Estado da etiqueta depois de uma ação que voltou sem erro (spec §4 e §5.2).
 // foco: 'excluir' (salvar tirou o ícone de salvar), 'salvar' (o excluir mudou
-// de efeito), 'clicado' (o remover de uma etiqueta que o tipos:catalogo fez
-// vista ou padrão: ela fica, inativa) ou 'sumiu' (etiqueta null).
+// de efeito; também no remover de uma etiqueta que o tipos:catalogo fez vista
+// ou padrão: ela fica, inativa, e o X virou esquecer ou excluir) ou 'sumiu'
+// (etiqueta null).
 export function depoisDaAcao(et, acao, ativo) {
   const soOmitir = { ...et, padrao: false, vezes: 0, visto_em: '' };
   switch (acao) {
@@ -160,7 +149,7 @@ export function depoisDaAcao(et, acao, ativo) {
     case 'esquecer':
       return ativo ? { etiqueta: soOmitir, foco: 'salvar' } : { etiqueta: null, foco: 'sumiu' };
     case 'remover':
-      if (et.padrao || et.vezes > 0) return { etiqueta: et, foco: 'clicado' };
+      if (et.padrao || et.vezes > 0) return { etiqueta: et, foco: 'salvar' };
       return { etiqueta: null, foco: 'sumiu' };
     default:
       throw new Error(`ação desconhecida: ${acao}`);
