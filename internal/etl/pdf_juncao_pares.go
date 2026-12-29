@@ -3,10 +3,12 @@ package etl
 import (
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
-// Pares da junção posicional (RBc, spec 3.7): um pedaço do OCR só sai da
-// página se um pedaço da linha nativa que entra no lugar dele o explica.
+// Pares da junção posicional (RBc, spec 3.7 e adendo 11.2.2): um pedaço do
+// OCR só sai da página se um pedaço da linha nativa que entra no lugar dele o
+// explica; o que fica sem par vai para depois da linha nativa (sobra).
 
 type tipoPar int
 
@@ -14,6 +16,7 @@ const (
 	parIgual tipoPar = iota + 1
 	parDobra
 	parDigito
+	parAproximado // 4+ runas, sem dígito, distância de edição pequena (11.2.2)
 )
 
 // parRBc: um pedaço do OCR tirado e o pedaço nativo que o explica.
@@ -83,6 +86,8 @@ func casaPedaco(o, n string, tipo tipoPar) (bool, int) {
 	switch tipo {
 	case parIgual:
 		return o == n, 0
+	case parAproximado:
+		return casaAproximado(o, n), 0
 	case parDobra:
 		return temDigito(o) && dobrar(o) == dobrar(n), 0
 	case parDigito:
@@ -117,17 +122,55 @@ func casaPedaco(o, n string, tipo tipoPar) (bool, int) {
 	return false, 0
 }
 
-// parear dá a cada pedaço do OCR um pedaço nativo distinto, em três etapas
-// (igual, dobra, dígito trocado); em cada uma, os pedaços do OCR ainda sem
-// par, na ordem, cada um com o primeiro nativo livre que serve. Devolve os
-// pares na ordem de ocr, ou false se sobra pedaço do OCR sem par. Sobrar
-// pedaço nativo não impede.
-func parear(ocr, nat []string) ([]parRBc, bool) {
-	pares := make([]parRBc, len(ocr))
+// casaAproximado: o pedaço do OCR o (4+ runas) e o nativo n, ambos sem dígito,
+// a distância de edição ≤ 1, ou ≤ 2 quando n tem 7+ runas (11.2.2). Os
+// pedaços já vêm normalizados (NFC, minúsculas, sem acento).
+func casaAproximado(o, n string) bool {
+	if temDigito(o) || temDigito(n) || utf8.RuneCountInString(o) < 4 {
+		return false
+	}
+	limite := 1
+	if utf8.RuneCountInString(n) >= 7 {
+		limite = 2
+	}
+	return distanciaEdicao(o, n) <= limite
+}
+
+// distanciaEdicao: Levenshtein por runa.
+func distanciaEdicao(a, b string) int {
+	ra, rb := []rune(a), []rune(b)
+	ant := make([]int, len(rb)+1)
+	cur := make([]int, len(rb)+1)
+	for j := range ant {
+		ant[j] = j
+	}
+	for i := 1; i <= len(ra); i++ {
+		cur[0] = i
+		for j := 1; j <= len(rb); j++ {
+			custo := 1
+			if ra[i-1] == rb[j-1] {
+				custo = 0
+			}
+			cur[j] = min(ant[j]+1, cur[j-1]+1, ant[j-1]+custo)
+		}
+		ant, cur = cur, ant
+	}
+	return ant[len(rb)]
+}
+
+// etapasPar: as etapas do pareamento, na ordem (3.7 e 11.2.2).
+var etapasPar = []tipoPar{parIgual, parDobra, parDigito, parAproximado}
+
+// parear dá a cada pedaço do OCR um pedaço nativo distinto, em quatro etapas
+// (igual, dobra, dígito trocado, aproximado); em cada uma, os pedaços do OCR
+// ainda sem par, na ordem, cada um com o primeiro nativo livre que serve.
+// Devolve os pares dos pedaços que casaram, na ordem de ocr, e os índices (em
+// ocr) dos que ficaram sem par. Sobrar pedaço nativo não impede nada.
+func parear(ocr, nat []string) (pares []parRBc, semPar []int) {
+	feitos := make([]parRBc, len(ocr))
 	feito := make([]bool, len(ocr))
 	usado := make([]bool, len(nat))
-	faltam := len(ocr)
-	for _, tipo := range []tipoPar{parIgual, parDobra, parDigito} {
+	for _, tipo := range etapasPar {
 		for i, o := range ocr {
 			if feito[i] {
 				continue
@@ -137,16 +180,19 @@ func parear(ocr, nat []string) ([]parRBc, bool) {
 					continue
 				}
 				if ok, difs := casaPedaco(o, n, tipo); ok {
-					pares[i] = parRBc{tipo: tipo, ocr: o, nat: n, digito: temDigito(o), difs: difs}
+					feitos[i] = parRBc{tipo: tipo, ocr: o, nat: n, digito: temDigito(o), difs: difs}
 					feito[i], usado[j] = true, true
-					faltam--
 					break
 				}
 			}
 		}
 	}
-	if faltam > 0 {
-		return nil, false
+	for i := range ocr {
+		if feito[i] {
+			pares = append(pares, feitos[i])
+		} else {
+			semPar = append(semPar, i)
+		}
 	}
-	return pares, true
+	return pares, semPar
 }

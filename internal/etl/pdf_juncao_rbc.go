@@ -9,10 +9,11 @@ import (
 )
 
 // RBc: junção posicional conservadora do OCR com o texto nativo (spec
-// docs/superpowers/specs/2026-12-01-rbc-juncao-posicional-design.md). O campo
-// de uma linha nativa (as palavras do OCR na faixa dela) sai do OCR e a linha
-// nativa entra no lugar, quando cada pedaço do campo tem um par na linha. O
-// resto da página segue a R100m.
+// docs/superpowers/specs/2026-12-01-rbc-juncao-posicional-design.md, regra
+// combinada do adendo 11). O campo de uma linha nativa (as palavras do OCR na
+// faixa dela, onde estiverem no tsv) sai do OCR e a linha nativa entra no
+// lugar da primeira palavra; os pedaços do campo sem par (nem aproximado)
+// ficam logo depois dela. O resto da página segue a R100m.
 
 // Faixa de cada linha nativa (3.4); só mudam com nova medição.
 const (
@@ -42,6 +43,8 @@ type resultadoRBc struct {
 	inseridas     []int    // índices das linhas inseridas na saída, crescentes
 	presenteR100m []bool   // presencaR100m sobre o texto original do OCR
 	pares         []parRBc // um por pedaço do OCR tirado; nil sem troca
+	// pedaços do OCR sem par mantidos depois da linha nativa (sobras)
+	pedacosMantidos int
 }
 
 // juntarPosicional devolve a saída da RBc para a página.
@@ -56,11 +59,12 @@ type linhaTSV struct {
 	inicio, fim, ocr int
 }
 
-// campoRBc: as palavras de inicio a fim-1 de caixas.Palavras, todas numa
-// linha do tsv, atribuídas à linha nativa nat.
+// campoRBc: as palavras de caixas.Palavras atribuídas à linha nativa nat.
 type campoRBc struct {
-	nat, inicio, fim int
-	pares            []parRBc
+	nat      int
+	palavras []int    // índices em caixas.Palavras, crescentes
+	sobras   []string // pedaços do OCR sem par, como estavam (em NFC)
+	pares    []parRBc
 }
 
 // juntarPosicionalDetalhado é juntarPosicional com o que a medição conta.
@@ -118,11 +122,11 @@ func juntarPosicionalDetalhado(ocrText, nativo string, linhasAcima int, geo *geo
 	// Atribuição (3.3 a 3.5): dono[w] é a linha nativa da palavra w, ou -1.
 	dono := atribuirPalavras(caixas, b, geo.linhas)
 
-	// Campos (3.6).
+	// Campos (3.6 com 11.2.1).
 	var campos []campoRBc
 	trocada := make([]bool, len(nat))
 	for i := range nat {
-		if c, ok := campoDaLinha(i, nat[i], dono, tsv, caixas.Palavras); ok {
+		if c, ok := campoDaLinha(i, nat[i], dono, caixas.Palavras); ok {
 			campos = append(campos, c)
 			trocada[i] = true
 		}
@@ -131,39 +135,49 @@ func juntarPosicionalDetalhado(ocrText, nativo string, linhasAcima int, geo *geo
 		return queda(quedaNenhuma)
 	}
 
-	// Troca (3.9.1): campos já em ordem de linha nativa; por linha do OCR,
-	// na ordem da posição.
-	porInicio := make(map[int]campoRBc, len(campos))
-	for _, c := range campos {
-		porInicio[c.inicio] = c
+	// Troca (3.9.1 com 11.2.3 e 11.2.4): a linha nativa e as sobras no lugar
+	// da primeira palavra do campo; as outras palavras do campo saem. Uma
+	// linha do OCR que ficou sem palavra nenhuma sai do texto.
+	campoDe := make(map[int]int)
+	for k, c := range campos {
+		for _, w := range c.palavras {
+			campoDe[w] = k
+		}
 	}
 	linhas := append([]string(nil), linhasOCR...)
+	esvaziada := make([]bool, len(linhasOCR))
 	for _, t := range tsv {
 		mudou := false
-		for w := t.inicio; w < t.fim; w++ {
-			if _, ok := porInicio[w]; ok {
-				mudou = true
-				break
-			}
+		for w := t.inicio; w < t.fim && !mudou; w++ {
+			_, mudou = campoDe[w]
 		}
 		if !mudou {
 			continue
 		}
 		palavras := strings.Fields(linhasOCR[t.ocr])
 		var nova []string
-		for w := t.inicio; w < t.fim; {
-			if c, ok := porInicio[w]; ok {
-				nova = append(nova, nat[c.nat])
-				w = c.fim
+		for w := t.inicio; w < t.fim; w++ {
+			k, ok := campoDe[w]
+			if !ok {
+				nova = append(nova, palavras[w-t.inicio])
 				continue
 			}
-			nova = append(nova, palavras[w-t.inicio])
-			w++
+			if c := campos[k]; c.palavras[0] == w {
+				nova = append(nova, nat[c.nat])
+				nova = append(nova, c.sobras...)
+			}
 		}
 		linhas[t.ocr] = strings.Join(nova, " ")
+		esvaziada[t.ocr] = len(nova) == 0
+	}
+	ficam := make([]string, 0, len(linhas))
+	for k, l := range linhas {
+		if !esvaziada[k] {
+			ficam = append(ficam, l)
+		}
 	}
 	fimEspaco := ocrText[len(strings.TrimRightFunc(ocrText, unicode.IsSpace)):]
-	trocado := strings.Join(linhas, "\n") + fimEspaco
+	trocado := strings.Join(ficam, "\n") + fimEspaco
 
 	saida, presente := juntarComTrocadas(trocado, nativo, linhasAcima, trocada, presR)
 	res := resultadoRBc{saida: saida, queda: quedaNenhuma, presenteR100m: presR}
@@ -173,6 +187,7 @@ func juntarPosicionalDetalhado(ocrText, nativo string, linhasAcima int, geo *geo
 			p.linha = c.nat
 			res.pares = append(res.pares, p)
 		}
+		res.pedacosMantidos += len(c.sobras)
 	}
 	for i := range nat {
 		if !trocada[i] && !presente[i] {
@@ -266,43 +281,42 @@ func atribuirPalavras(caixas *ocr.CaixasPagina, b caixa, linhas []linhaNativaPos
 	return dono
 }
 
-// campoDaLinha monta o campo da linha nativa i e diz se ele é trocado (3.6):
-// não vazio, numa linha do tsv só, contíguo, com ficha e com par para cada
-// pedaço.
-func campoDaLinha(i int, linha string, dono []int, tsv []linhaTSV, palavras []ocr.PalavraOCR) (campoRBc, bool) {
-	inicio, fim, n := -1, -1, 0
+// campoDaLinha monta o campo da linha nativa i e diz se ele é trocado (3.6
+// com 11.2): todas as palavras atribuídas à linha, onde estiverem no tsv; o
+// campo precisa ser não vazio e ter ficha. Os pedaços sem par viram sobras.
+func campoDaLinha(i int, linha string, dono []int, palavras []ocr.PalavraOCR) (campoRBc, bool) {
+	var idx []int
 	for w, d := range dono {
-		if d != i {
-			continue
-		}
-		if inicio < 0 {
-			inicio = w
-		}
-		fim = w + 1
-		n++
-	}
-	if n == 0 || fim-inicio != n {
-		return campoRBc{}, false // vazio ou com palavra alheia no meio
-	}
-	for _, t := range tsv {
-		if inicio >= t.inicio && inicio < t.fim {
-			if fim > t.fim {
-				return campoRBc{}, false // em duas linhas do tsv
-			}
-			break
+		if d == i {
+			idx = append(idx, w)
 		}
 	}
-	textos := make([]string, 0, n)
-	for _, p := range palavras[inicio:fim] {
-		textos = append(textos, p.Texto)
+	if len(idx) == 0 {
+		return campoRBc{}, false
+	}
+	textos := make([]string, 0, len(idx))
+	for _, w := range idx {
+		textos = append(textos, palavras[w].Texto)
 	}
 	campo := strings.Join(textos, " ")
 	if len(fichasDoTexto(emNFC(campo))) == 0 {
 		return campoRBc{}, false
 	}
-	pares, ok := parear(pedacosRBc(campo), pedacosRBc(linha))
-	if !ok {
-		return campoRBc{}, false
+	crus := pedacosCrus(campo)
+	ped := make([]string, len(crus))
+	for k, c := range crus {
+		ped[k] = normalizarPalavra(c)
 	}
-	return campoRBc{nat: i, inicio: inicio, fim: fim, pares: pares}, true
+	pares, semPar := parear(ped, pedacosRBc(linha))
+	c := campoRBc{nat: i, palavras: idx, pares: pares}
+	for _, k := range semPar {
+		c.sobras = append(c.sobras, crus[k])
+	}
+	return c, true
+}
+
+// pedacosCrus corta s, em NFC, como pedacosRBc, sem normalizar: as sequências
+// de letras e dígitos como estão no texto.
+func pedacosCrus(s string) []string {
+	return strings.FieldsFunc(emNFC(s), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
 }

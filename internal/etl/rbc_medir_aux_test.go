@@ -846,7 +846,9 @@ func somarDetalheRBc(t *testing.T, r *relatorioMedicao, n int, ocrText string, n
 	if err != nil {
 		t.Errorf("página da junção %d: a conferência dos pedaços tirados falhou", n)
 	}
-	r.somar("aceite.palavras_ocr_tiradas_sem_par", float64(semParOraculo(tirados, trazidos)))
+	// 8.3.2 com o par aproximado contado como par (adendo 11.3).
+	r.somar("aceite.palavras_ocr_tiradas_sem_par", float64(semParOraculoAprox(tirados, trazidos)))
+	r.somar("rbc.pedacos_mantidos", float64(res.pedacosMantidos))
 
 	for _, p := range res.pares {
 		switch p.tipo {
@@ -856,6 +858,8 @@ func somarDetalheRBc(t *testing.T, r *relatorioMedicao, n int, ocrText string, n
 			r.somar("pares.dobra", 1)
 		case parDigito:
 			r.somar("pares.digito", 1)
+		case parAproximado:
+			r.somar("rbc.pares_aproximados", 1)
 		}
 		if p.digito {
 			r.somar("pares.com_digito", 1)
@@ -1357,7 +1361,12 @@ var chavesMedidorRBc = []string{
 	"info.pedaco_curto_a_menos",
 	"ocr.caixas_ms_total", "ocr.blocos_tempo_erro", "ocr.blocos_txt_igual", "ocr.blocos_txt_diferente", "ocr.palavras_txt_diferentes",
 	"zip.com_rbc_ms_total",
+	"rbc.pares_aproximados", "rbc.pedacos_mantidos", // adendo 11 (chavesNovasCombinada)
 }
+
+// chavesNovasCombinada: as chaves que a regra combinada (adendo 11 da spec)
+// acrescenta fora de var.* e diag2.*.
+var chavesNovasCombinada = []string{"rbc.pares_aproximados", "rbc.pedacos_mantidos"}
 
 // Toda razão de queda tem nome em nomesQueda, e cada nome tem a sua chave.
 func TestNomesQueda(t *testing.T) {

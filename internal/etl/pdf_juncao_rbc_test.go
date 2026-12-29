@@ -97,8 +97,30 @@ type casoRBc struct {
 	nat   []natT
 	acima int
 	r100m string // saída de juntarOCRComNativo, conferida também
-	want  string // saída de juntarPosicional; "=" quando é a mesma da R100m
-	troca []int  // índices (em linhasNativas) trocados
+	want  string // saída da RBc de 3.6/3.7 (a variante sem opção); "=" quando é a mesma da R100m
+	troca []int  // índices (em linhasNativas) trocados por ela
+	// comb e combTroca: saída e trocadas da regra combinada (adendo 11, a da
+	// produção) quando diferem de want e troca; "" quando são as mesmas.
+	comb      string
+	combTroca []int
+}
+
+// saidaProducao e trocaProducao: o que juntarPosicional deve dar no caso.
+func (c casoRBc) saidaProducao() string {
+	switch {
+	case c.comb != "":
+		return c.comb
+	case c.want == "=":
+		return c.r100m
+	}
+	return c.want
+}
+
+func (c casoRBc) trocaProducao() []int {
+	if c.comb != "" {
+		return c.combTroca
+	}
+	return c.troca
 }
 
 // casosRBc são os casos 1 a 10 e 12 a 18 da seção 7.3 da spec (o 11 está em
@@ -116,22 +138,22 @@ func casosRBc() []casoRBc {
 		{nome: "03b dobra e dígito trocado", ocr: [][]palT{imagemRBc, em(72, 100, "Ano 2O25")}, nat: []natT{{texto: "Ano 2026", x: 72, y: 100}},
 			r100m: "TEXTO DA IMAGEM\nAno 2O25\n\nAno 2026", want: "TEXTO DA IMAGEM\nAno 2026", troca: []int{0}},
 		{nome: "03c lo contra 10", ocr: [][]palT{imagemRBc, em(72, 100, "Item lo")}, nat: []natT{{texto: "Item 10", x: 72, y: 100}},
-			r100m: "TEXTO DA IMAGEM\nItem lo\n\nItem 10", want: "="},
+			r100m: "TEXTO DA IMAGEM\nItem lo\n\nItem 10", want: "=", comb: "TEXTO DA IMAGEM\nItem 10 lo", combTroca: []int{0}},
 		{nome: "03d o contra 0", ocr: [][]palT{imagemRBc, em(72, 100, "Item o")}, nat: []natT{{texto: "Item 0", x: 72, y: 100}},
-			r100m: "TEXTO DA IMAGEM\nItem o\n\nItem 0", want: "="},
+			r100m: "TEXTO DA IMAGEM\nItem o\n\nItem 0", want: "=", comb: "TEXTO DA IMAGEM\nItem 0 o", combTroca: []int{0}},
 		{nome: "03e sol contra 501", ocr: [][]palT{imagemRBc, em(72, 100, "Item sol")}, nat: []natT{{texto: "Item 501", x: 72, y: 100}},
-			r100m: "TEXTO DA IMAGEM\nItem sol\n\nItem 501", want: "="},
+			r100m: "TEXTO DA IMAGEM\nItem sol\n\nItem 501", want: "=", comb: "TEXTO DA IMAGEM\nItem 501 sol", combTroca: []int{0}},
 		{nome: "03f obs contra 085", ocr: [][]palT{imagemRBc, em(72, 100, "Item obs")}, nat: []natT{{texto: "Item 085", x: 72, y: 100}},
-			r100m: "TEXTO DA IMAGEM\nItem obs\n\nItem 085", want: "="},
+			r100m: "TEXTO DA IMAGEM\nItem obs\n\nItem 085", want: "=", comb: "TEXTO DA IMAGEM\nItem 085 obs", combTroca: []int{0}},
 		// Campo sem ficha (3.6.4): só um pedaço curto sem dígito não troca nada.
 		{nome: "03g campo sem ficha", ocr: [][]palT{imagemRBc, em(72, 100, "de")}, nat: []natT{{texto: "de 2025", x: 72, y: 100}},
 			r100m: "TEXTO DA IMAGEM\nde\n\nde 2025", want: "="},
 		{nome: "04 palavra sem par", ocr: [][]palT{imagemRBc, em(72, 100, "FULANO Assinado em 06/11/2025")}, nat: []natT{assinado},
-			r100m: "TEXTO DA IMAGEM\nFULANO Assinado em 06/11/2025\n\nAssinado em 05/11/2025", want: "="},
+			r100m: "TEXTO DA IMAGEM\nFULANO Assinado em 06/11/2025\n\nAssinado em 05/11/2025", want: "=", comb: "TEXTO DA IMAGEM\nAssinado em 05/11/2025 FULANO", combTroca: []int{0}},
 		{nome: "05a campo em duas linhas do tsv", ocr: [][]palT{imagemRBc, em(72, 100, "Assinado em"), em(150, 100, "06/11/2025")}, nat: []natT{assinado},
-			r100m: "TEXTO DA IMAGEM\nAssinado em\n06/11/2025\n\nAssinado em 05/11/2025", want: "="},
+			r100m: "TEXTO DA IMAGEM\nAssinado em\n06/11/2025\n\nAssinado em 05/11/2025", want: "=", comb: "TEXTO DA IMAGEM\nAssinado em 05/11/2025", combTroca: []int{0}},
 		{nome: "05b palavra não atribuída no meio", ocr: [][]palT{imagemRBc, slices.Concat(em(72, 100, "Assinado"), []palT{{"XYZ", 123, 95, 30}}, em(180, 100, "em 06/11/2025"))}, nat: []natT{longo},
-			r100m: "TEXTO DA IMAGEM\nAssinado XYZ em 06/11/2025\n\nAssinado em 05/11/2025 pelo servidor", want: "="},
+			r100m: "TEXTO DA IMAGEM\nAssinado XYZ em 06/11/2025\n\nAssinado em 05/11/2025 pelo servidor", want: "=", comb: "TEXTO DA IMAGEM\nAssinado em 05/11/2025 pelo servidor XYZ", combTroca: []int{0}},
 		{nome: "06a fora da faixa vertical", ocr: [][]palT{imagemRBc, slices.Concat(em(72, 100, "Assinado em"), em(140, 115, "06/11/2025"))}, nat: []natT{longo},
 			r100m: "TEXTO DA IMAGEM\nAssinado em 06/11/2025\n\nAssinado em 05/11/2025 pelo servidor",
 			want:  "TEXTO DA IMAGEM\nAssinado em 05/11/2025 pelo servidor 06/11/2025", troca: []int{0}},
@@ -158,13 +180,13 @@ func casosRBc() []casoRBc {
 			nat:   []natT{{texto: "Processo 5001234 assinado hoje", x: 72, y: 100}, {texto: "Processo 5001234", x: 72, y: 80}},
 			r100m: "Processo 5001234 assinado hoje\nProcesso 5001234 assinado", want: "Processo 5001234 assinado hoje\nProcesso 5001234", troca: []int{0}},
 		{nome: "14 dígito trocado acima do limite", ocr: [][]palT{imagemRBc, em(72, 100, "Ano 1999")}, nat: []natT{{texto: "Ano 2025", x: 72, y: 100}},
-			r100m: "TEXTO DA IMAGEM\nAno 1999\n\nAno 2025", want: "="},
+			r100m: "TEXTO DA IMAGEM\nAno 1999\n\nAno 2025", want: "=", comb: "TEXTO DA IMAGEM\nAno 2025 1999", combTroca: []int{0}},
 		{nome: "15a carimbo pareado", ocr: [][]palT{imagemRBc, em(130, 100, "12/03/2024")}, nat: []natT{{texto: "Data: 12/08/2024", x: 72, y: 100}},
 			r100m: "TEXTO DA IMAGEM\n12/03/2024\n\nData: 12/08/2024", want: "TEXTO DA IMAGEM\nData: 12/08/2024", troca: []int{0}},
 		{nome: "15b carimbo com palavra a mais", ocr: [][]palT{imagemRBc, {{"Data:", 72, 100, 10}, {"12/03/2024", 105, 100, 10}, {"Cartório", 140, 100, 10}}},
-			nat: []natT{{texto: "Data: 12/08/2024", x: 72, y: 100}}, r100m: "TEXTO DA IMAGEM\nData: 12/03/2024 Cartório\n\nData: 12/08/2024", want: "="},
+			nat: []natT{{texto: "Data: 12/08/2024", x: 72, y: 100}}, r100m: "TEXTO DA IMAGEM\nData: 12/03/2024 Cartório\n\nData: 12/08/2024", want: "=", comb: "TEXTO DA IMAGEM\nData: 12/08/2024 Cartório", combTroca: []int{0}},
 		{nome: "16a nativo coberto, OCR sem par", ocr: [][]palT{em(72, 100, "RECEBIDO")}, nat: []natT{{texto: "Protocolo 2024", x: 72, y: 100}},
-			r100m: "RECEBIDO\n\nProtocolo 2024", want: "="},
+			r100m: "RECEBIDO\n\nProtocolo 2024", want: "=", comb: "Protocolo 2024 RECEBIDO", combTroca: []int{0}},
 		{nome: "16b nativo coberto, OCR com par", ocr: [][]palT{em(72, 100, "Protocolo 2021")}, nat: []natT{{texto: "Protocolo 2024", x: 72, y: 100}},
 			r100m: "Protocolo 2021\n\nProtocolo 2024", want: "Protocolo 2024", troca: []int{0}},
 		{nome: "17 linha que a R100m inseria segue inserida", ocr: [][]palT{em(72, 100, "Processo 2O25"), em(72, 600, "Ano 2025")},
@@ -184,10 +206,7 @@ func TestJuntarPosicional_Casos(t *testing.T) {
 			if got := juntarOCRComNativo(ocrText, nativo, c.acima); got != c.r100m {
 				t.Fatalf("R100m = %q, quero %q", got, c.r100m)
 			}
-			want := c.want
-			if want == "=" {
-				want = c.r100m
-			}
+			want := c.saidaProducao()
 			res := juntarPosicionalDetalhado(ocrText, nativo, c.acima, geo, cx)
 			if res.saida != want {
 				t.Errorf("RBc = %q, quero %q", res.saida, want)
@@ -195,8 +214,11 @@ func TestJuntarPosicional_Casos(t *testing.T) {
 			if got := juntarPosicional(ocrText, nativo, c.acima, geo, cx); got != res.saida {
 				t.Errorf("juntarPosicional = %q, detalhado = %q", got, res.saida)
 			}
-			if !slices.Equal(res.trocadas, c.troca) {
-				t.Errorf("trocadas = %v, quero %v", res.trocadas, c.troca)
+			if !slices.Equal(res.trocadas, c.trocaProducao()) {
+				t.Errorf("trocadas = %v, quero %v", res.trocadas, c.trocaProducao())
+			}
+			if err := conferirP1(nativo, res.saida); err != nil {
+				t.Error(err)
 			}
 			if res.queda != quedaNenhuma {
 				t.Errorf("queda = %d, quero quedaNenhuma", res.queda)
@@ -205,15 +227,16 @@ func TestJuntarPosicional_Casos(t *testing.T) {
 	}
 }
 
-// Contiguidade (3.6.3): a palavra no meio do campo, fora da faixa (alta
-// demais), não é atribuída, mesmo tendo par na linha nativa; o campo fica
-// partido e a linha não troca.
+// Campo não contíguo (adendo 11.2.1): a palavra no meio do campo, fora da
+// faixa (alta demais), não é atribuída, mesmo tendo par na linha nativa; o
+// campo partido troca assim mesmo, e a palavra não atribuída fica no OCR.
 func TestJuntarPosicional_CampoNaoContiguo(t *testing.T) {
 	ocrText, cx := paginaOCRT(imagemRBc, slices.Concat(em(72, 100, "Assinado"), []palT{{"XYZ", 123, 95, 30}}, em(180, 100, "em 06/11/2025")))
 	nativo, geo := geoT(natT{texto: "Assinado XYZ em 05/11/2025 pelo servidor", x: 72, y: 100})
 	res := juntarPosicionalDetalhado(ocrText, nativo, 0, geo, cx)
-	if want := juntarOCRComNativo(ocrText, nativo, 0); res.queda != quedaNenhuma || res.trocadas != nil || res.saida != want {
-		t.Fatalf("queda = %d, trocadas = %v, saída = %q; quero nada trocado e a saída da R100m %q", res.queda, res.trocadas, res.saida, want)
+	want := "TEXTO DA IMAGEM\nAssinado XYZ em 05/11/2025 pelo servidor XYZ"
+	if res.queda != quedaNenhuma || !slices.Equal(res.trocadas, []int{0}) || res.saida != want {
+		t.Fatalf("queda = %d, trocadas = %v, saída = %q; quero [0] e %q", res.queda, res.trocadas, res.saida, want)
 	}
 }
 

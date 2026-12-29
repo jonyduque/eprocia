@@ -46,7 +46,9 @@ func tokenGerRBc(r *rand.Rand) string {
 
 // defeitoOCR devolve a leitura do OCR de um token: às vezes um dígito
 // trocado, às vezes a dobra (0→O, 1→l, 5→S), às vezes um dígito lido como
-// letra fora da dobra (a, e, x, k), quase sempre igual.
+// letra fora da dobra (a, e, x, k), às vezes uma letra trocada numa palavra
+// de 4+ letras sem dígito (o par aproximado do adendo 11), quase sempre
+// igual.
 func defeitoOCR(r *rand.Rand, tk string) string {
 	rs := []rune(tk)
 	var ds []int
@@ -56,6 +58,10 @@ func defeitoOCR(r *rand.Rand, tk string) string {
 		}
 	}
 	switch r.IntN(8) {
+	case 3:
+		if len(ds) == 0 && len(rs) >= 4 {
+			rs[r.IntN(len(rs))] = []rune("uxqw")[r.IntN(4)]
+		}
 	case 0:
 		if len(ds) > 0 {
 			i := ds[r.IntN(len(ds))]
@@ -193,10 +199,60 @@ func serveOraculo(o, n string) bool {
 	return difs <= max(1, d/2)
 }
 
+// levOraculo: distância de edição por runa, pela matriz inteira.
+func levOraculo(a, b string) int {
+	ra, rb := []rune(a), []rune(b)
+	d := make([][]int, len(ra)+1)
+	for i := range d {
+		d[i] = make([]int, len(rb)+1)
+		d[i][0] = i
+	}
+	for j := range d[0] {
+		d[0][j] = j
+	}
+	for i := 1; i <= len(ra); i++ {
+		for j := 1; j <= len(rb); j++ {
+			c := d[i-1][j-1]
+			if ra[i-1] != rb[j-1] {
+				c++
+			}
+			d[i][j] = min(c, d[i-1][j]+1, d[i][j-1]+1)
+		}
+	}
+	return d[len(ra)][len(rb)]
+}
+
+// aproxOraculo: o par aproximado do adendo 11.2.2, refeito aqui: o com 4+
+// runas, nenhum lado com dígito, distância ≤ 1 (≤ 2 com n de 7+ runas).
+func aproxOraculo(o, n string) bool {
+	if comDigitoOraculo(o) || comDigitoOraculo(n) || len([]rune(o)) < 4 {
+		return false
+	}
+	lim := 1
+	if len([]rune(n)) >= 7 {
+		lim = 2
+	}
+	return levOraculo(o, n) <= lim
+}
+
+// serveOraculoAprox: serveOraculo ou o par aproximado. É o par da 8.3.2
+// desde o adendo 11 (11.3).
+func serveOraculoAprox(o, n string) bool { return serveOraculo(o, n) || aproxOraculo(o, n) }
+
 // semParOraculo: quantos pedaços de ocr ficam sem par distinto em nat no
-// melhor emparelhamento possível. Busca exata por caminhos aumentantes (Kuhn):
-// não depende da ordem nem das etapas do pareamento da produção.
-func semParOraculo(ocr, nat []string) int {
+// melhor emparelhamento possível, pelo par estrito de 3.7 (sem o aproximado;
+// as chaves var.* da etapa 1 o usam).
+func semParOraculo(ocr, nat []string) int { return semParOraculoCom(serveOraculo, ocr, nat) }
+
+// semParOraculoAprox: semParOraculo com o par aproximado aceito (8.3.2 desde
+// o adendo 11).
+func semParOraculoAprox(ocr, nat []string) int { return semParOraculoCom(serveOraculoAprox, ocr, nat) }
+
+// semParOraculoCom: quantos pedaços de ocr ficam sem par distinto em nat no
+// melhor emparelhamento possível, com o par serve. Busca exata por caminhos
+// aumentantes (Kuhn): não depende da ordem nem das etapas do pareamento da
+// produção.
+func semParOraculoCom(serve func(o, n string) bool, ocr, nat []string) int {
 	dono := make([]int, len(nat)) // pedaço de ocr que usa nat[j], ou -1
 	for j := range dono {
 		dono[j] = -1
@@ -204,7 +260,7 @@ func semParOraculo(ocr, nat []string) int {
 	var aumentar func(i int, visto []bool) bool
 	aumentar = func(i int, visto []bool) bool {
 		for j := range nat {
-			if visto[j] || !serveOraculo(ocr[i], nat[j]) {
+			if visto[j] || !serve(ocr[i], nat[j]) {
 				continue
 			}
 			visto[j] = true
@@ -274,15 +330,15 @@ func pedacosTirados(ocrText string, nat []string, res resultadoRBc) (tirados, tr
 	return tirados, trazidos, nil
 }
 
-// conferirP2: todo pedaço tirado tem par distinto entre os trazidos, e os
-// pares que a RBc declara são exatamente os pedaços tirados, cada um servido
-// pelo seu pedaço nativo.
+// conferirP2: todo pedaço tirado tem par distinto entre os trazidos (o par
+// aproximado conta, adendo 11.3), e os pares que a RBc declara são exatamente
+// os pedaços tirados, cada um servido pelo seu pedaço nativo.
 func conferirP2(ocrText string, nat []string, res resultadoRBc) error {
 	tirados, trazidos, err := pedacosTirados(ocrText, nat, res)
 	if err != nil {
 		return err
 	}
-	if n := semParOraculo(tirados, trazidos); n > 0 {
+	if n := semParOraculoAprox(tirados, trazidos); n > 0 {
 		return fmt.Errorf("P2: %d pedaço(s) do OCR tirado(s) sem par: %q contra %q", n, tirados, trazidos)
 	}
 	// Cada par declarado consome dos pedaços da sua própria linha nativa, que
@@ -290,7 +346,7 @@ func conferirP2(ocrText string, nat []string, res resultadoRBc) error {
 	sobra := map[int]map[string]int{}
 	var declarados []string
 	for _, p := range res.pares {
-		if !serveOraculo(p.ocr, p.nat) {
+		if !serveOraculoAprox(p.ocr, p.nat) {
 			return fmt.Errorf("P2: par declarado %q -> %q não serve", p.ocr, p.nat)
 		}
 		if !slices.Contains(res.trocadas, p.linha) {
@@ -359,6 +415,32 @@ func conferirP4(ocrText string, nat []string, res resultadoRBc) error {
 	return nil
 }
 
+// O par aproximado do oráculo segue 11.2.2: mesma tabela do da produção.
+func TestAproxOraculo(t *testing.T) {
+	for _, c := range []struct {
+		o, n string
+		ok   bool
+	}{
+		{"assinadu", "assinado", true}, {"asinado", "assinado", true}, {"assinadoo", "assinado", true},
+		{"asinadu", "assinado", true}, {"asinadu", "assinad", true}, {"asnadu", "assinad", false},
+		{"pazo", "prazo", true}, {"pazu", "prazo", false}, {"azo", "prazo", false}, {"lei", "leis", false},
+		{"item7", "itemx", false}, {"itemx", "item7", false}, {"2025", "2026", false},
+	} {
+		if got := aproxOraculo(c.o, c.n); got != c.ok {
+			t.Errorf("aproxOraculo(%q, %q) = %t, quero %t", c.o, c.n, got, c.ok)
+		}
+		if got := serveOraculoAprox(c.o, c.n); got != (c.ok || serveOraculo(c.o, c.n)) {
+			t.Errorf("serveOraculoAprox(%q, %q) = %t", c.o, c.n, got)
+		}
+	}
+	if n := semParOraculoAprox([]string{"assinadu", "em"}, []string{"assinado", "em"}); n != 0 {
+		t.Errorf("semParOraculoAprox = %d, quero 0", n)
+	}
+	if n := semParOraculo([]string{"assinadu", "em"}, []string{"assinado", "em"}); n != 1 {
+		t.Errorf("semParOraculo (estrito) = %d, quero 1", n)
+	}
+}
+
 func TestJuntarPosicional_Propriedades(t *testing.T) {
 	r := rand.New(rand.NewPCG(20261201, 3))
 	var paginas []paginaGerRBc
@@ -368,7 +450,7 @@ func TestJuntarPosicional_Propriedades(t *testing.T) {
 	for range 3000 {
 		paginas = append(paginas, gerarPaginaRBc(r))
 	}
-	agiu := 0
+	agiu, aprox, mantidos := 0, 0, 0
 	for n, p := range paginas {
 		ocrText, cx := paginaOCRT(p.ocr...)
 		nativo, geo := geoT(p.nat...)
@@ -377,6 +459,12 @@ func TestJuntarPosicional_Propriedades(t *testing.T) {
 		onde := fmt.Sprintf("página %d (ocr %q, nativo %q, acima %d, saída %q)", n, ocrText, nativo, p.acima, res.saida)
 		if len(res.trocadas) > 0 {
 			agiu++
+		}
+		mantidos += res.pedacosMantidos
+		for _, par := range res.pares {
+			if par.tipo == parAproximado {
+				aprox++
+			}
 		}
 		if err := conferirP1(nativo, res.saida); err != nil {
 			t.Errorf("%s: %v", onde, err)
@@ -395,4 +483,9 @@ func TestJuntarPosicional_Propriedades(t *testing.T) {
 	if agiu < len(paginas)/2 {
 		t.Errorf("a RBc agiu em %d de %d páginas; o gerador não exercita a troca", agiu, len(paginas))
 	}
+	// E a regra combinada (adendo 11): pares aproximados e sobras.
+	if aprox < 50 || mantidos < 50 {
+		t.Errorf("%d pares aproximados e %d pedaços mantidos; o gerador não exercita a combinada", aprox, mantidos)
+	}
+	t.Logf("agiu %d de %d, pares aproximados %d, pedaços mantidos %d", agiu, len(paginas), aprox, mantidos)
 }

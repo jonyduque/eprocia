@@ -4,16 +4,18 @@ import (
 	"slices"
 	"strings"
 	"unicode"
-	"unicode/utf8"
 
 	"eprocia/internal/ocr"
 )
 
 // Variantes da junção medidas no cache (etapa 1 da RBc, chaves var.*). Não
-// são código de produção: refazem os passos de juntarPosicionalDetalhado com
-// as mesmas funções, mudando só o que cada variante pede. Sem opção nenhuma,
-// juntarVariante é a RBc byte a byte (TestVariante_SemOpcaoIgualARBc, e a
-// conferência var.conferencia_base_divergente em cada página medida).
+// são código de produção: refazem os passos de juntarPosicionalDetalhado por
+// conta própria, mudando só o que cada variante pede. Sem opção nenhuma,
+// juntarVariante é a RBc de 3.6/3.7, de antes do adendo 11
+// (TestVariante_SemOpcaoComoARBcDe37). Com as três opções, é a regra
+// combinada, que a produção segue desde o adendo 11: igual a ela byte a byte
+// (TestVariante_CombinadaIgualAProducao e a conferência
+// var.conferencia_combinada_divergente em cada página medida).
 
 // opcoesVariante liga as mudanças sobre a regra da RBc.
 type opcoesVariante struct {
@@ -37,7 +39,7 @@ var variantesMedidor = []struct {
 	{"com_sobra", opcoesVariante{sobra: true}},
 	{"aproximado", opcoesVariante{aproximado: true}},
 	{"geometria", opcoesVariante{geometria: true}},
-	{"combinada", opcoesVariante{sobra: true, aproximado: true, geometria: true}},
+	{"combinada", opcoesCombinada},
 }
 
 // Sufixos das chaves var.<nome>.<sufixo>.
@@ -60,7 +62,7 @@ var sufixosVariante = []string{
 // chavesMedidorVar: todas as chaves var.*, gravadas com 0 quando nada foi
 // somado.
 var chavesMedidorVar = func() []string {
-	ks := []string{"var.conferencia_base_divergente"}
+	ks := []string{"var.conferencia_combinada_divergente"}
 	for _, v := range variantesMedidor {
 		for _, s := range sufixosVariante {
 			ks = append(ks, "var."+v.nome+"."+s)
@@ -72,9 +74,6 @@ var chavesMedidorVar = func() []string {
 // medirEtapa1 liga as chaves var.* e diag2.* em medirPaginaJuncao; só o teste
 // que prova que as chaves antigas não mudam a desliga.
 var medirEtapa1 = true
-
-// parAproximado: tipo de par só das variantes, fora dos tipos da produção.
-const parAproximado tipoPar = 100
 
 // resultadoVariante: resultadoRBc mais o que só as variantes contam.
 type resultadoVariante struct {
@@ -92,15 +91,19 @@ type resultadoVariante struct {
 // comoRBc devolve o resultado no tipo da RBc, para as conferências dela.
 func (r resultadoVariante) comoRBc() resultadoRBc {
 	return resultadoRBc{saida: r.saida, queda: r.queda, trocadas: r.trocadas, inseridas: r.inseridas,
-		presenteR100m: r.presenteR100m, pares: r.pares}
+		presenteR100m: r.presenteR100m, pares: r.pares, pedacosMantidos: r.pedacosMantidos}
 }
 
-// mesmaRBc: a variante deu o mesmo que a RBc da produção.
+// mesmaRBc: a variante deu o mesmo que a RBc da produção, inclusive os pares
+// (com os aproximados) e os pedaços mantidos.
 func mesmaRBc(v resultadoVariante, r resultadoRBc) bool {
 	return v.saida == r.saida && v.queda == r.queda && slices.Equal(v.trocadas, r.trocadas) &&
 		slices.Equal(v.inseridas, r.inseridas) && slices.Equal(v.presenteR100m, r.presenteR100m) &&
-		slices.Equal(v.pares, r.pares)
+		slices.Equal(v.pares, r.pares) && v.pedacosMantidos == r.pedacosMantidos
 }
+
+// opcoesCombinada: a variante que é a regra da produção (adendo 11 da spec).
+var opcoesCombinada = opcoesVariante{sobra: true, aproximado: true, geometria: true}
 
 // campoVariante: o campo de uma linha nativa trocada.
 type campoVariante struct {
@@ -280,12 +283,6 @@ func campoDaLinhaVariante(i int, linha string, dono []int, tsv []linhaTSV, palav
 	return c, true
 }
 
-// pedacosCrus corta s, em NFC, como pedacosRBc, sem normalizar: as sequências
-// de letras e dígitos como estão no texto.
-func pedacosCrus(s string) []string {
-	return strings.FieldsFunc(emNFC(s), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
-}
-
 // parearVariante é parear com a etapa aproximada opcional no fim. Devolve os
 // pares dos pedaços que casaram (na ordem de ocr), os índices dos que ficaram
 // sem par e quantos pares vieram da etapa aproximada.
@@ -334,42 +331,6 @@ func parearVariante(ocrPed, nat []string, aproximado bool) (pares []parRBc, semP
 	return pares, semPar, aprox
 }
 
-// casaAproximado: o pedaço do OCR o (4+ runas) e o nativo n, ambos sem dígito,
-// a distância de edição ≤ 1, ou ≤ 2 quando n tem 7+ runas. Os pedaços já vêm
-// normalizados (NFC, minúsculas, sem acento).
-func casaAproximado(o, n string) bool {
-	if temDigito(o) || temDigito(n) || utf8.RuneCountInString(o) < 4 {
-		return false
-	}
-	limite := 1
-	if utf8.RuneCountInString(n) >= 7 {
-		limite = 2
-	}
-	return distanciaEdicao(o, n) <= limite
-}
-
-// distanciaEdicao: Levenshtein por runa.
-func distanciaEdicao(a, b string) int {
-	ra, rb := []rune(a), []rune(b)
-	ant := make([]int, len(rb)+1)
-	cur := make([]int, len(rb)+1)
-	for j := range ant {
-		ant[j] = j
-	}
-	for i := 1; i <= len(ra); i++ {
-		cur[0] = i
-		for j := 1; j <= len(rb); j++ {
-			custo := 1
-			if ra[i-1] == rb[j-1] {
-				custo = 0
-			}
-			cur[j] = min(ant[j]+1, cur[j-1]+1, ant[j-1]+custo)
-		}
-		ant, cur = cur, ant
-	}
-	return ant[len(rb)]
-}
-
 // somarVariantes soma as chaves var.* de uma página da junção. A saída da
 // variante é a da RBc onde a RBc não é avaliada (reserva ou sem nativo), para
 // os totais de repetidas, bytes e fichas perdidas valerem sobre as mesmas
@@ -385,10 +346,10 @@ func somarVariantes(r *relatorioMedicao, tarefa ocrTask, txt, saidaRBc string, c
 	pedNat, pedTxt := pedacosMedidor(nativo), pedacosMedidor(txt)
 	fichNat := fichasDoTexto(emNFC(nativo))
 	if avaliada {
-		base := juntarVarianteMedidor(txt, nativo, tarefa.linhasAcima, tarefa.geo, caixas, opcoesVariante{})
-		if !mesmaRBc(base, juntarPosicionalDetalhado(txt, nativo, tarefa.linhasAcima, tarefa.geo, caixas)) {
-			r.somar("var.conferencia_base_divergente", 1)
-			falhas = append(falhas, "a variante sem opção difere da RBc")
+		comb := juntarVarianteMedidor(txt, nativo, tarefa.linhasAcima, tarefa.geo, caixas, opcoesCombinada)
+		if !mesmaRBc(comb, juntarPosicionalDetalhado(txt, nativo, tarefa.linhasAcima, tarefa.geo, caixas)) {
+			r.somar("var.conferencia_combinada_divergente", 1)
+			falhas = append(falhas, "a variante combinada difere da RBc da produção")
 		}
 	}
 	for _, v := range variantesMedidor {

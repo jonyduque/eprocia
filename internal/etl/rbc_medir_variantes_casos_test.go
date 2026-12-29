@@ -98,42 +98,6 @@ func TestVariante_AproximadoRecusaDigitoDiferente(t *testing.T) {
 	}
 }
 
-func TestCasaAproximado(t *testing.T) {
-	casos := []struct {
-		o, n string
-		ok   bool
-	}{
-		{"assinadu", "assinado", true},  // 1 troca
-		{"asinado", "assinado", true},   // 1 falta
-		{"assinadoo", "assinado", true}, // 1 sobra
-		{"asinadu", "assinado", true},   // 2, nativo com 8 letras
-		{"asinadu", "assinad", true},    // 2, nativo com 7 letras
-		{"asnadu", "assinad", false},    // 3
-		{"pazo", "prazo", true},         // 1, nativo curto
-		{"pazu", "prazo", false},        // 2 com nativo de 5 letras
-		{"azo", "prazo", false},         // OCR com 3 letras
-		{"item7", "itemx", false},       // dígito no OCR
-		{"itemx", "item7", false},       // dígito no nativo
-		{"2025", "2026", false},         // dígitos
-	}
-	for _, c := range casos {
-		if got := casaAproximado(c.o, c.n); got != c.ok {
-			t.Errorf("casaAproximado(%q, %q) = %t, quero %t", c.o, c.n, got, c.ok)
-		}
-	}
-}
-
-func TestDistanciaEdicao(t *testing.T) {
-	for _, c := range []struct {
-		a, b string
-		d    int
-	}{{"", "", 0}, {"abc", "", 3}, {"kitten", "sitting", 3}, {"ação", "acao", 2}, {"abc", "abc", 0}} {
-		if got := distanciaEdicao(c.a, c.b); got != c.d {
-			t.Errorf("distanciaEdicao(%q, %q) = %d, quero %d", c.a, c.b, got, c.d)
-		}
-	}
-}
-
 func TestVariante_GeometriaCampoEmDuasLinhasTSV(t *testing.T) {
 	// A mesma linha nativa lida em duas linhas do tsv na mesma altura.
 	ocrL := [][]palT{imagemRBc, em(72, 100, "Assinado em"), em(138, 100, "06/11/2025")}
@@ -195,22 +159,48 @@ func paginasGeradasVar() []paginaGerRBc {
 	return ps
 }
 
-// Sem opção nenhuma, a variante é a RBc da produção, byte a byte.
-func TestVariante_SemOpcaoIgualARBc(t *testing.T) {
+// Sem opção nenhuma, a variante é a RBc de 3.6/3.7 (antes do adendo 11): dá
+// as saídas e as trocas de want e troca nos casos da spec.
+func TestVariante_SemOpcaoComoARBcDe37(t *testing.T) {
+	for _, c := range casosRBc() {
+		txt, cx := paginaOCRT(c.ocr...)
+		nativo, geo := geoT(c.nat...)
+		got := juntarVariante(txt, nativo, c.acima, geo, cx, opcoesVariante{})
+		want := c.want
+		if want == "=" {
+			want = c.r100m
+		}
+		if got.saida != want || !slices.Equal(got.trocadas, c.troca) {
+			t.Errorf("%s: variante %q, trocadas %v; quero %q e %v", c.nome, got.saida, got.trocadas, want, c.troca)
+		}
+	}
+}
+
+// A variante combinada é a RBc da produção, byte a byte, com os mesmos pares e
+// pedaços mantidos, nos casos da spec e nas páginas do gerador.
+func TestVariante_CombinadaIgualAProducao(t *testing.T) {
+	agiu := 0
 	for n, p := range paginasGeradasVar() {
 		txt, cx := paginaOCRT(p.ocr...)
 		nativo, geo := geoT(p.nat...)
-		got := juntarVariante(txt, nativo, p.acima, geo, cx, opcoesVariante{})
+		got := juntarVariante(txt, nativo, p.acima, geo, cx, opcoesCombinada)
 		want := juntarPosicionalDetalhado(txt, nativo, p.acima, geo, cx)
 		if !mesmaRBc(got, want) {
-			t.Fatalf("página %d: variante %+v, RBc %+v", n, got, want)
+			t.Fatalf("página %d: combinada %+v, produção %+v", n, got, want)
 		}
+		if got.paresAproximados > 0 && got.pedacosMantidos > 0 {
+			agiu++
+		}
+	}
+	if agiu == 0 {
+		t.Error("nenhuma página com par aproximado e sobra juntos; o gerador não exercita a combinada")
 	}
 }
 
 // Propriedades das quatro variantes no gerador: nenhuma ficha nativa some
 // (8.3.1), a garantia por linha vale, e só o aproximado tira pedaço do OCR
-// sem par estrito; com_sobra e geometria agem onde a RBc agiu e mais.
+// sem par estrito; com_sobra e geometria agem onde a RBc de 3.6/3.7 (a
+// variante sem opção) agiu e mais.
 func TestVariante_Propriedades(t *testing.T) {
 	agiu := map[string]int{}
 	rbc := 0
@@ -218,7 +208,7 @@ func TestVariante_Propriedades(t *testing.T) {
 		txt, cx := paginaOCRT(p.ocr...)
 		nativo, geo := geoT(p.nat...)
 		nat := linhasNativas(nativo)
-		if len(juntarPosicionalDetalhado(txt, nativo, p.acima, geo, cx).trocadas) > 0 {
+		if len(juntarVariante(txt, nativo, p.acima, geo, cx, opcoesVariante{}).trocadas) > 0 {
 			rbc++
 		}
 		for _, v := range variantesMedidor {
@@ -259,8 +249,10 @@ func TestMedirPaginaJuncao_Variantes(t *testing.T) {
 	r := novoRelatorioMedicao()
 	medirPaginaJuncao(t, &r, task, e, &temposMedidor{soContagem: true})
 	want := map[string]float64{
-		"rbc.linhas_trocadas":                        0,
-		"rbc.linhas_inseridas":                       1,
+		"rbc.linhas_trocadas":                        1, // a produção é a combinada (adendo 11)
+		"rbc.linhas_inseridas":                       0,
+		"rbc.pedacos_mantidos":                       1,
+		"rbc.pares_aproximados":                      0,
 		"var.com_sobra.linhas_trocadas":              1,
 		"var.com_sobra.linhas_inseridas":             0,
 		"var.com_sobra.pedacos_mantidos":             1,
@@ -268,23 +260,50 @@ func TestMedirPaginaJuncao_Variantes(t *testing.T) {
 		"var.com_sobra.palavras_ocr_tiradas_sem_par": 0,
 		"var.com_sobra.fichas_nativas_perdidas":      0,
 		"var.com_sobra.paginas_agiu":                 1,
-		"var.com_sobra.paginas_saida_diferente_rbc":  1,
+		"var.com_sobra.paginas_saida_diferente_rbc":  0,
 		"var.com_sobra.bytes":                        float64(len("TEXTO DA IMAGEM\nAssinado em 05/11/2025 xm")),
 		"var.aproximado.linhas_trocadas":             0,
 		"var.aproximado.linhas_inseridas":            1,
+		"var.aproximado.paginas_saida_diferente_rbc": 1,
 		"var.geometria.linhas_trocadas":              0,
 		"var.combinada.linhas_trocadas":              1,
-		"var.conferencia_base_divergente":            0,
+		"var.combinada.paginas_saida_diferente_rbc":  0,
+		"var.conferencia_combinada_divergente":       0,
 	}
 	for k, v := range want {
 		if got, ok := r.valores[k]; !ok || got != v {
 			t.Errorf("%s = %v (presente %t), quero %v", k, got, ok, v)
 		}
 	}
-	// Onde a variante não age, a saída é a da RBc: mesmos bytes e repetidas.
+	// A combinada é a RBc: mesmos bytes e repetidas.
 	for _, k := range []string{"bytes", "palavras_repetidas"} {
-		if r.valores["var.aproximado."+k] != r.valores["rbc."+k] {
-			t.Errorf("var.aproximado.%s = %v, rbc.%s = %v", k, r.valores["var.aproximado."+k], k, r.valores["rbc."+k])
+		if r.valores["var.combinada."+k] != r.valores["rbc."+k] {
+			t.Errorf("var.combinada.%s = %v, rbc.%s = %v", k, r.valores["var.combinada."+k], k, r.valores["rbc."+k])
+		}
+	}
+}
+
+// Com par aproximado, a 8.3.2 do aceite conta o par (zero sem par) e
+// rbc.pares_aproximados o conta; o oráculo estrito das variantes não.
+func TestMedirPaginaJuncao_ParAproximadoNoAceite(t *testing.T) {
+	txt, cx := paginaOCRT(imagemRBc, em(72, 100, "Assinadu em 05/11/2025"))
+	nativo, geo := geoT(assinadoVar)
+	task := ocrTask{pageNum: 1, fallback: nativo, motivo: motivoImagemDescoberta, geo: geo}
+	e := entradaCacheOCR{Versao: versaoCacheRBc, TextoStdout: txt, TextoTxt: txt, TSV: cx}
+	r := novoRelatorioMedicao()
+	medirPaginaJuncao(t, &r, task, e, &temposMedidor{soContagem: true})
+	want := map[string]float64{
+		"rbc.linhas_trocadas":                        1,
+		"rbc.pares_aproximados":                      1,
+		"aceite.palavras_ocr_tiradas_sem_par":        0,
+		"aceite.fichas_nativas_perdidas_rbc":         0,
+		"var.combinada.pares_aproximados":            1,
+		"var.combinada.palavras_ocr_tiradas_sem_par": 1, // estrito, como na etapa 1
+		"var.conferencia_combinada_divergente":       0,
+	}
+	for k, v := range want {
+		if got, ok := r.valores[k]; !ok || got != v {
+			t.Errorf("%s = %v (presente %t), quero %v", k, got, ok, v)
 		}
 	}
 }
@@ -346,21 +365,25 @@ var chavesAntigasMedidor = func() []string {
 	return ks
 }()
 
+// chavesForaDaEtapa1: as chaves antigas e as da regra combinada, que não
+// dependem de medirEtapa1.
+var chavesForaDaEtapa1 = slices.Concat(chavesAntigasMedidor, chavesNovasCombinada)
+
 // As chaves antigas continuam todas no relatório zerado, e toda chave nova é
-// var.* ou diag2.*.
+// var.*, diag2.* ou da regra combinada (chavesNovasCombinada).
 func TestRelatorioMedicao_ChavesAntigasIntactas(t *testing.T) {
 	r := novoRelatorioMedicao()
-	for _, k := range chavesAntigasMedidor {
+	for _, k := range chavesForaDaEtapa1 {
 		if _, ok := r.valores[k]; !ok {
 			t.Errorf("chave antiga %q sumiu do relatório zerado", k)
 		}
 	}
 	for k := range r.valores {
-		if !slices.Contains(chavesAntigasMedidor, k) && !strings.HasPrefix(k, "var.") && !strings.HasPrefix(k, "diag2.") {
-			t.Errorf("chave nova %q fora de var.* e diag2.*", k)
+		if !slices.Contains(chavesForaDaEtapa1, k) && !strings.HasPrefix(k, "var.") && !strings.HasPrefix(k, "diag2.") {
+			t.Errorf("chave nova %q fora de var.*, diag2.* e da combinada", k)
 		}
 	}
-	for _, k := range slices.Concat(chavesMedidorVar, chavesMedidorDiag2) {
+	for _, k := range slices.Concat(chavesMedidorVar, chavesMedidorDiag2, chavesNovasCombinada) {
 		if slices.Contains(chavesAntigasMedidor, k) {
 			t.Errorf("chave nova %q repete uma antiga", k)
 		}
@@ -395,13 +418,13 @@ func TestMedirPaginaJuncao_Etapa1NaoMudaChavesAntigas(t *testing.T) {
 	}
 	com, sem := medir(true), medir(false)
 	for k, v := range sem.valores {
-		if !slices.Contains(chavesAntigasMedidor, k) && v != 0 {
+		if !slices.Contains(chavesForaDaEtapa1, k) && v != 0 {
 			t.Errorf("sem a etapa 1, a chave %q saiu com %v", k, v)
 		}
 	}
 	antigas := func(v map[string]float64) map[string]float64 {
 		c := maps.Clone(v)
-		maps.DeleteFunc(c, func(k string, _ float64) bool { return !slices.Contains(chavesAntigasMedidor, k) })
+		maps.DeleteFunc(c, func(k string, _ float64) bool { return !slices.Contains(chavesForaDaEtapa1, k) })
 		return c
 	}
 	if a, b := antigas(com.valores), antigas(sem.valores); !maps.Equal(a, b) {
@@ -411,9 +434,11 @@ func TestMedirPaginaJuncao_Etapa1NaoMudaChavesAntigas(t *testing.T) {
 			}
 		}
 	}
-	if com.valores["var.combinada.linhas_trocadas"] <= com.valores["rbc.linhas_trocadas"] {
-		t.Errorf("as variantes não agiram nas páginas do teste: combinada %v, rbc %v",
-			com.valores["var.combinada.linhas_trocadas"], com.valores["rbc.linhas_trocadas"])
+	// A combinada é a produção; a variante só com o aproximado troca menos.
+	if com.valores["var.combinada.linhas_trocadas"] != com.valores["rbc.linhas_trocadas"] ||
+		com.valores["var.aproximado.linhas_trocadas"] >= com.valores["rbc.linhas_trocadas"] {
+		t.Errorf("trocadas: combinada %v, aproximado %v, rbc %v; quero combinada = rbc > aproximado",
+			com.valores["var.combinada.linhas_trocadas"], com.valores["var.aproximado.linhas_trocadas"], com.valores["rbc.linhas_trocadas"])
 	}
 }
 
@@ -441,17 +466,17 @@ func trocarJuncaoVariante(t *testing.T, alvo opcoesVariante, estraga func(*resul
 	}
 }
 
-// A conferência base pega uma variante sem opção que difere da RBc.
-func TestSomarVariantes_ConferenciaBase(t *testing.T) {
+// A conferência pega uma variante combinada que difere da RBc da produção.
+func TestSomarVariantes_ConferenciaCombinada(t *testing.T) {
 	task, txt, saidaRBc, comOCR, cx := paginaConferencia()
 	r := novoRelatorioMedicao()
 	if f := somarVariantes(&r, task, txt, saidaRBc, comOCR, cx); len(f) != 0 {
 		t.Fatalf("falhas na página correta: %q", f)
 	}
-	trocarJuncaoVariante(t, opcoesVariante{}, func(res *resultadoVariante) { res.saida += "!" })
+	trocarJuncaoVariante(t, opcoesCombinada, func(res *resultadoVariante) { res.saida += "!" })
 	r = novoRelatorioMedicao()
-	if f := somarVariantes(&r, task, txt, saidaRBc, comOCR, cx); len(f) != 1 || r.valores["var.conferencia_base_divergente"] != 1 {
-		t.Errorf("variante quebrada: falhas %q, divergência %v; quero 1 e 1", f, r.valores["var.conferencia_base_divergente"])
+	if f := somarVariantes(&r, task, txt, saidaRBc, comOCR, cx); len(f) != 1 || r.valores["var.conferencia_combinada_divergente"] != 1 {
+		t.Errorf("variante quebrada: falhas %q, divergência %v; quero 1 e 1", f, r.valores["var.conferencia_combinada_divergente"])
 	}
 }
 
