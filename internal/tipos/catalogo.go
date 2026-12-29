@@ -44,6 +44,14 @@ type Catalogo struct {
 	soMemoria bool
 	agora     func() time.Time
 	atraso    time.Duration
+
+	// Gravação (gravador.go). sujo: a memória tem mudança que não foi ao
+	// disco. escrevendo conta as escritas em curso, que o Fechar espera.
+	gravador   *Gravador
+	fechado    bool
+	sujo       bool
+	timer      *time.Timer
+	escrevendo sync.WaitGroup
 }
 
 // NovoCatalogo cria o catálogo a partir do que a carga devolveu. Copia os
@@ -75,6 +83,7 @@ func NovoCatalogo(d Dados, o Opcoes) *Catalogo {
 // Registrar conta uma execução para cada código distinto que passa em
 // CodigoRegistravel (os outros são ignorados) e marca a data de hoje. Devolve
 // novo true quando algum código não estava na lista padrão nem nos vistos.
+// Não espera disco: a gravação vai pelo debounce.
 func (c *Catalogo) Registrar(codigos []string) (novo bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -96,7 +105,12 @@ func (c *Catalogo) Registrar(codigos []string) (novo bool) {
 		v.Vezes++
 		v.VistoEm = hoje
 	}
+	if len(contado) == 0 {
+		return false
+	}
 	c.cortarLocked()
+	c.sujo = true
+	c.agendarLocked()
 	return novo
 }
 
@@ -120,6 +134,11 @@ func (c *Catalogo) cortarLocked() {
 func (c *Catalogo) Listar() Visao {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	return Visao{Tipos: c.listarLocked(), Protegido: c.protegido}
+}
+
+// listarLocked monta os tipos na ordem da Visao. Chamar com c.mu.
+func (c *Catalogo) listarLocked() []Tipo {
 	tipos := make([]Tipo, 0, len(c.padrao)+len(c.vistos))
 	for p := range c.padrao {
 		t := Tipo{Codigo: p, Padrao: true}
@@ -138,5 +157,5 @@ func (c *Catalogo) Listar() Visao {
 	slices.SortFunc(tipos[inicioVistos:], func(a, b Tipo) int {
 		return cmp.Or(cmp.Compare(b.Vezes, a.Vezes), cmp.Compare(a.Codigo, b.Codigo))
 	})
-	return Visao{Tipos: tipos, Protegido: c.protegido}
+	return tipos
 }
