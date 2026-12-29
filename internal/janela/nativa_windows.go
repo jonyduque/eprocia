@@ -20,6 +20,10 @@ var (
 	procSystemParametersInfoW      = user32.NewProc("SystemParametersInfoW")
 	procGetDpiForWindow            = user32.NewProc("GetDpiForWindow")
 	procGetWindowRect              = user32.NewProc("GetWindowRect")
+	procGetWindowPlacement         = user32.NewProc("GetWindowPlacement")
+	procMonitorFromRect            = user32.NewProc("MonitorFromRect")
+	procMonitorFromWindow          = user32.NewProc("MonitorFromWindow")
+	procGetMonitorInfoW            = user32.NewProc("GetMonitorInfoW")
 )
 
 const (
@@ -30,6 +34,7 @@ const (
 	swpNoActivate          = 0x0010
 	swpAsyncWindowPos      = 0x4000
 	spiGetClientAreaAnimat = 0x1042
+	monitorDefaultToNull   = 0
 	// classeWails é a classe da janela principal do Wails v2 no Windows.
 	classeWails = "wailsWindow"
 )
@@ -98,8 +103,8 @@ func (n *nativa) Preparar() (Estado, bool) {
 		return Estado{}, false
 	}
 	e := Estado{X: int(ret.Left), Y: int(ret.Top)}
-	if r, _, _ := procIsZoomed.Call(uintptr(h)); r == 0 {
-		d := DeslizePadrao * dpi(h) / 96
+	d := DeslizePadrao * dpi(h) / 96
+	if PodeDeslizar(posicao(h, ret, d)) {
 		e.DX, e.DY = d, d
 	}
 	ex, _, _ := procGetWindowLongPtrW.Call(uintptr(h), uintptr(gwlExStyle))
@@ -113,6 +118,66 @@ func (n *nativa) Preparar() (Estado, bool) {
 		return Estado{}, false
 	}
 	return e, true
+}
+
+// ponto é o POINT do Win32.
+type ponto struct{ x, y int32 }
+
+// windowPlacement é o WINDOWPLACEMENT do Win32.
+type windowPlacement struct {
+	length           uint32
+	flags            uint32
+	showCmd          uint32
+	ptMinPosition    ponto
+	ptMaxPosition    ponto
+	rcNormalPosition windows.Rect
+}
+
+// monitorInfo é o MONITORINFO do Win32.
+type monitorInfo struct {
+	cbSize    uint32
+	rcMonitor windows.Rect
+	rcWork    windows.Rect
+	dwFlags   uint32
+}
+
+func retangulo(r windows.Rect) Retangulo {
+	return Retangulo{int(r.Left), int(r.Top), int(r.Right), int(r.Bottom)}
+}
+
+func rect(r Retangulo) windows.Rect {
+	return windows.Rect{Left: int32(r.Esquerda), Top: int32(r.Topo), Right: int32(r.Direita), Bottom: int32(r.Base)}
+}
+
+func monitorDe(r Retangulo) uintptr {
+	w := rect(r)
+	m, _, _ := procMonitorFromRect.Call(uintptr(unsafe.Pointer(&w)), monitorDefaultToNull)
+	return m
+}
+
+// posicao junta o que PodeDeslizar precisa. Uma chamada que falha deixa a
+// posição normal zerada, e a janela só desvanece.
+func posicao(h windows.HWND, ret windows.Rect, d int) Posicao {
+	atual := retangulo(ret)
+	p := Posicao{Atual: atual, MonitorInicio: monitorDe(atual), MonitorFim: monitorDe(atual.Deslocado(d, d))}
+	if r, _, _ := procIsZoomed.Call(uintptr(h)); r != 0 {
+		p.Maximizada = true
+		return p
+	}
+	wp := windowPlacement{length: uint32(unsafe.Sizeof(windowPlacement{}))}
+	if r, _, _ := procGetWindowPlacement.Call(uintptr(h), uintptr(unsafe.Pointer(&wp))); r == 0 {
+		return p
+	}
+	m, _, _ := procMonitorFromWindow.Call(uintptr(h), monitorDefaultToNull)
+	if m == 0 {
+		return p
+	}
+	mi := monitorInfo{cbSize: uint32(unsafe.Sizeof(monitorInfo{}))}
+	if r, _, _ := procGetMonitorInfoW.Call(m, uintptr(unsafe.Pointer(&mi))); r == 0 {
+		return p
+	}
+	p.Normal = NormalEmTela(retangulo(wp.rcNormalPosition), retangulo(mi.rcMonitor), retangulo(mi.rcWork))
+	return p
 }
 
 func dpi(h windows.HWND) int {

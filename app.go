@@ -301,8 +301,10 @@ func (a *App) Hide() {
 // Quit encerra o app na hora, sem esperar animação.
 func (a *App) Quit() {
 	a.saindo.Store(true)
+	// Encerrar, não só Cancelar: um Hide que já leu saindo e ainda não chegou
+	// ao Animador não pode começar a rampa nem ocultar depois do runtime.Quit.
 	if an := a.animador.Load(); an != nil {
-		an.Cancelar()
+		an.Encerrar()
 	}
 	// O que já foi registrado chega ao arquivo antes de a saída começar.
 	registro.Descarregar()
