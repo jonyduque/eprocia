@@ -220,3 +220,50 @@ func TestCarregar_Limites(t *testing.T) {
 		}
 	}
 }
+
+func TestCarregar_NormalizaPadrao(t *testing.T) {
+	arq := gravarArquivo(t, `{"versao":1,"padrao":["comp"," pet2 ","COMP","123"],"tipos":[{"codigo":"COMP","vezes":4,"visto_em":"2026-12-28"}]}`)
+	d, err := Carregar(arq)
+	if err != nil {
+		t.Fatalf("err = %v", err)
+	}
+	if !slices.Equal(d.Padrao, []string{"COMP", "PET"}) {
+		t.Fatalf("Padrao = %v; want [COMP PET]", d.Padrao)
+	}
+	comp, _ := acharTipo(NovoCatalogo(d, opcoesTeste()).Listar(), "COMP")
+	if !comp.Padrao || comp.Vezes != 4 {
+		t.Fatalf("COMP = %+v; want padrão casado com o visto (vezes 4)", comp)
+	}
+}
+
+func TestCarregar_CorrompidoSemRename(t *testing.T) {
+	g := capturarLog(t)
+	orig := renomearCorrompido
+	t.Cleanup(func() { renomearCorrompido = orig })
+	renomearCorrompido = func(velho, novo string) error {
+		return &os.LinkError{Op: "rename", Old: velho, New: novo, Err: errors.New("acesso negado")}
+	}
+	conteudo := `{"versao":1,"tipos":[`
+	arq := gravarArquivo(t, conteudo)
+	d, err := Carregar(arq)
+	if !errors.Is(err, ErrCorrompidoNaoSeparado) {
+		t.Fatalf("err = %v; want ErrCorrompidoNaoSeparado", err)
+	}
+	if strings.Contains(err.Error(), filepath.Dir(arq)) {
+		t.Errorf("o erro tem o caminho: %v", err)
+	}
+	conferirSemente(t, d)
+	if got, _ := os.ReadFile(arq); string(got) != conteudo {
+		t.Fatalf("o arquivo corrompido mudou: %q", got)
+	}
+	avisos := g.avisos()
+	if len(avisos) == 0 {
+		t.Fatal("a falha do rename não foi ao log")
+	}
+	pasta := filepath.Dir(arq)
+	for _, l := range avisos {
+		if strings.Contains(l, pasta) || strings.Contains(l, filepath.ToSlash(pasta)) {
+			t.Errorf("a linha do log tem o caminho: %s", l)
+		}
+	}
+}

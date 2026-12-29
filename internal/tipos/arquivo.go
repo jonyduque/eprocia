@@ -51,7 +51,8 @@ type arquivoLido struct {
 // Conteúdo corrompido (JSON inválido, vazio, versao menor que 1) é renomeado
 // para <arquivo>.corrompido-AAAAMMDD-HHMMSS e volta a semente, sem erro.
 // versao acima de VersaoFormato devolve a semente e ErrVersaoNova, sem tocar
-// no arquivo; outro erro de leitura devolve a semente e o erro. Em todos os
+// no arquivo; outro erro de leitura, ou o corrompido que não pôde ser
+// renomeado (ErrCorrompidoNaoSeparado), devolve a semente e o erro. Em todos os
 // casos de erro quem chama deve deixar o catálogo protegido.
 func Carregar(arquivo string) (Dados, error) {
 	b, err := os.ReadFile(arquivo)
@@ -64,7 +65,9 @@ func Carregar(arquivo string) (Dados, error) {
 	b = bytes.TrimPrefix(b, []byte("\xEF\xBB\xBF"))
 	var lido arquivoLido
 	if err := json.Unmarshal(b, &lido); err != nil || lido.Versao < 1 {
-		separarCorrompido(arquivo)
+		if err := separarCorrompido(arquivo); err != nil {
+			return dadosSemente(), err
+		}
 		return dadosSemente(), nil
 	}
 	if lido.Versao > VersaoFormato {
@@ -83,24 +86,36 @@ func dadosSemente() Dados {
 	return Dados{Padrao: slices.Clone(Semente)}
 }
 
+// ErrCorrompidoNaoSeparado diz que o arquivo corrompido não pôde ser
+// renomeado: quem chama deixa o catálogo protegido, para não gravar por cima
+// do que o usuário possa querer recuperar.
+var ErrCorrompidoNaoSeparado = errors.New("catálogo de tipos corrompido e não renomeado")
+
+// renomearCorrompido é os.Rename; variável para o teste simular a falha.
+var renomearCorrompido = os.Rename
+
 // separarCorrompido tira o arquivo do caminho, para o catálogo abrir com a
-// semente sem apagar o que o usuário possa querer recuperar. O log não leva o
-// caminho (a pasta de dados tem o nome do usuário do Windows).
-func separarCorrompido(arquivo string) {
+// semente sem apagar o que o usuário possa querer recuperar. O log só leva
+// textos fixos: o erro do rename (*os.LinkError) tem os dois caminhos, e a
+// pasta de dados tem o nome do usuário do Windows.
+func separarCorrompido(arquivo string) error {
 	novo := arquivo + ".corrompido-" + time.Now().Format("20060102-150405")
-	if err := os.Rename(arquivo, novo); err != nil {
-		slog.Warn("catálogo de tipos corrompido e não renomeado; recomeça com a lista padrão inicial", "erro", err)
-		return
+	if err := renomearCorrompido(arquivo, novo); err != nil {
+		slog.Warn("catálogo de tipos corrompido e não renomeado; fica só de leitura nesta sessão")
+		return ErrCorrompidoNaoSeparado
 	}
 	slog.Warn("catálogo de tipos corrompido; recomeça com a lista padrão inicial")
+	return nil
 }
 
-// padraoValido descarta os códigos que não passam em CodigoValido e os
-// repetidos, e fica com os MaxPadrao primeiros. Nunca devolve nil.
+// padraoValido normaliza cada código (NormalizarCodigo), descarta os que não
+// passam em CodigoValido e os repetidos, e fica com os MaxPadrao primeiros.
+// Nunca devolve nil.
 func padraoValido(codigos []string) []string {
 	out := []string{}
 	visto := map[string]bool{}
 	for _, c := range codigos {
+		c = NormalizarCodigo(c)
 		if !CodigoValido(c) || visto[c] {
 			continue
 		}
