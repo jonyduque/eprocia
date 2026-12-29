@@ -421,7 +421,9 @@
   .etiqueta .etiqueta-codigo {
     flex: 0 1 auto;
     min-width: 0;
-    height: 100%;
+    /* 24 px de alvo, como os ícones: a margem compensa a borda da etiqueta. */
+    height: 24px;
+    margin: -1px 0;
     padding: 0 6px;
     border-right: 1px solid var(--border);
   }

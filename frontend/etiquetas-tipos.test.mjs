@@ -381,6 +381,12 @@ test('ícone num alvo de 24x24 px que não encolhe, com divisória --border depo
   assert.equal(px(r, 'width'), '24px');
   assert.equal(px(r, 'height'), '24px');
   assert.equal(px(r, 'flex'), 'none');
+  assert.equal(px(r, 'margin'), '-1px 0');
+  // O botão do código também tem 24 px de alvo: a borda de 1 px da etiqueta
+  // tiraria 2 px de um height: 100% (22 px), e a margem negativa a compensa.
+  const c = regra(s, '.etiqueta-codigo');
+  assert.equal(px(c, 'height'), '24px');
+  assert.equal(px(c, 'margin'), '-1px 0');
   // Toda etiqueta tem ao menos o excluir: a borda à direita do código fica
   // sempre entre ele e o primeiro ícone, e só ali (uma divisória só).
   assert.equal(px(regra(s, '.etiqueta-codigo'), 'border-right'), '1px solid var(--border)');
