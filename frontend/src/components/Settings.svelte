@@ -28,6 +28,7 @@
     AJUDA_MONITORAR_PDF,
     ERRO_ABRIR_LOGS,
     HISTORICO,
+    PLACEHOLDER_OMITIR_TIPOS,
     ROTULO_FORCAR_OCR_CONFIG,
     ROTULO_MONITORAR_PDF
   } from '../lib/textos.js';
@@ -372,7 +373,7 @@
             id="omitir-tipos"
             type="text"
             aria-describedby="ajuda-omitir"
-            placeholder="EXTR, COMP"
+            placeholder={PLACEHOLDER_OMITIR_TIPOS}
             autocomplete="off"
             spellcheck="false"
             bind:value={omitirTexto}

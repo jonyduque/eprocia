@@ -137,6 +137,10 @@ export const AJUDA_MONITORAR_PDF =
   'Cada PDF novo na pasta ganha um TXT ao lado, inclusive boletos e outros PDFs que não são de processo. Ao ligar e a cada abertura, os PDFs das últimas 24 h ainda sem TXT também são convertidos';
 export const TIPO_ENTRADA = { zip: 'ZIP', pdf: 'PDF' };
 
+// Campo de tipos omitidos vazio: diz o formato, sem imitar um valor (a ajuda
+// abaixo já traz o exemplo EXTR, COMP).
+export const PLACEHOLDER_OMITIR_TIPOS = 'Códigos separados por vírgula';
+
 // Histórico da fila ao reabrir (lista da última sessão).
 export const HISTORICO = {
   interrompido: 'Interrompido',
