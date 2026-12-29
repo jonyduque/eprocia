@@ -573,9 +573,9 @@ func TestTipos_FecharEsperaRenamePreso(t *testing.T) {
 	}
 }
 
-// TestTipos_ReabrirDuranteFechar: um Reabrir com o Fechar ainda esperando
-// deixa começar escrita nova; o Fechar espera também por ela, e nada entra
-// em pânico.
+// TestTipos_ReabrirDuranteFechar: com o Fechar esperando uma escrita em
+// curso, um Reabrir deixa começar escrita nova, e o Fechar só volta depois de
+// ela também terminar.
 func TestTipos_ReabrirDuranteFechar(t *testing.T) {
 	prepararGravacao(t)
 	c, arq := novoComGravador(t, Dados{Padrao: []string{}}, Opcoes{Atraso: time.Minute})
@@ -610,5 +610,63 @@ func TestTipos_ReabrirDuranteFechar(t *testing.T) {
 	d := carregarOK(t, arq)
 	if !slices.Contains(d.Padrao, "AAA") || !slices.Contains(d.Padrao, "BBB") {
 		t.Errorf("padrao = %v; want com AAA e BBB", d.Padrao)
+	}
+}
+
+// TestTipos_DebounceDescartadoSemAvisoFalso: um disparo do debounce cuja cópia
+// é descartada depois de uma gravação mais nova (que podou os resultados) não
+// loga aviso nem deixa a memória como não gravada.
+func TestTipos_DebounceDescartadoSemAvisoFalso(t *testing.T) {
+	prepararGravacao(t)
+	lg := capturarLog(t)
+	c, arq := novoComGravador(t, Dados{Padrao: []string{}}, Opcoes{})
+	p := segurarEscritas(t, 1)
+	c.Registrar([]string{"PET"})
+	p.esperarChegada(t) // o disparo do debounce, preso
+	if err := c.SalvarPadrao("EXTR"); err != nil {
+		t.Fatalf("SalvarPadrao = %v; want nil", err)
+	}
+	p.liberar(0)
+	if !esperarAte(t, prazoTeste, func() bool {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		return c.escrevendo == 0
+	}) {
+		t.Fatal("o disparo do debounce não terminou")
+	}
+	if av := lg.avisos(); len(av) != 0 {
+		t.Errorf("avisos = %v; want nenhum", av)
+	}
+	c.mu.Lock()
+	sujo := c.sujo
+	c.mu.Unlock()
+	if sujo {
+		t.Error("memória ficou como não gravada; a gravação mais nova a cobriu")
+	}
+	d := carregarOK(t, arq)
+	if _, ok := temVisto(d, "PET"); !ok || !slices.Contains(d.Padrao, "EXTR") {
+		t.Errorf("arquivo = %+v; want PET nos vistos e EXTR no padrão", d)
+	}
+}
+
+// TestTipos_EsquecerDesfeitoRespeitaLimite: o visto devolvido pelo desfazer
+// do Esquecer passa pelo corte de MaxVistos.
+func TestTipos_EsquecerDesfeitoRespeitaLimite(t *testing.T) {
+	prepararGravacao(t)
+	d := Dados{Padrao: []string{}}
+	for i := range MaxVistos {
+		d.Vistos = append(d.Vistos, Visto{Codigo: codigoTeste("V", i), Vezes: 1, VistoEm: "2026-12-01"})
+	}
+	c, _ := novoComGravador(t, d, Opcoes{Atraso: time.Minute})
+	r := prenderRename(t, true)
+	esq := emGoroutine(func() error { return c.Esquecer(codigoTeste("V", 0)) })
+	r.esperarChegada(t)
+	c.Registrar([]string{"NOVO"})
+	r.liberar()
+	if err := receber(t, esq); err == nil {
+		t.Fatal("Esquecer com a escrita falhando devolveu nil")
+	}
+	if n := len(c.Listar().Tipos); n != MaxVistos {
+		t.Errorf("vistos = %d; want %d", n, MaxVistos)
 	}
 }

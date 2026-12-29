@@ -115,7 +115,12 @@ func (g *Gravador) gravar(a arquivoGravado, ger uint64, pendente bool) error {
 	defer g.escritaMu.Unlock()
 	var err error
 	if ger < g.terminada {
-		err = g.resultadoDeLocked(ger)
+		// Sem pendente (debounce, Fechar) ninguém lê o resultado, e a poda
+		// pode já ter apagado o da gravação que cobriu a cópia: nil, sem
+		// aviso falso no log. Quem gravou e falhou já reagendou.
+		if pendente {
+			err = g.resultadoDeLocked(ger)
+		}
 	} else {
 		err = g.escreverLocked(a)
 		g.terminada = ger
@@ -427,6 +432,7 @@ func (c *Catalogo) Esquecer(codigo string) error {
 			return false
 		}
 		c.vistos[cod] = &guardado
+		c.cortarLocked()
 		return true
 	})
 }

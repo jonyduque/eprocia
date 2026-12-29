@@ -62,6 +62,14 @@ type Catalogo struct {
 	// que o pôs ou tirou da lista padrão e do último Registrar ou Esquecer
 	// dele. O desfazer de uma operação que falhou só age se ela ainda é a
 	// última a ter mexido no código.
+	//
+	// Limite conhecido: SalvarPadrao(X) na geração g1 e ExcluirPadrao(X) em
+	// g2, as duas com gravação que falha, deixam X na lista em memória (o
+	// desfazer de g2 põe X de volta; o de g1 já não é o último e não age),
+	// embora as duas devolvam erro. Não há conserto simples; na tela isso não
+	// acontece, porque a etiqueta fica travada (aria-disabled) do clique ao
+	// retorno do binding (spec §5.2), e não sai a segunda operação no mesmo
+	// código antes de a primeira voltar.
 	geracao   uint64
 	mudPadrao map[string]uint64
 	mudVisto  map[string]uint64
