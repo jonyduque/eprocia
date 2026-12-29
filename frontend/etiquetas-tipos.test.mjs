@@ -249,7 +249,7 @@ test('campo "Outro código" e Adicionar', () => {
   const botao = m.slice(m.lastIndexOf('<button', i), i);
   assert.match(botao, /<Icone icone=\{Plus\} tamanho=\{12\} \/>/);
   const ad = corpo(script(etiquetas), 'async function adicionar(');
-  assert.match(ad, /entradaOutroCodigo\(texto, lista, config\.omitir_tipos\)/);
+  assert.match(ad, /entradaOutroCodigo\(texto, lista, config\.omitir_tipos, \(c\) => trava\.travada\(c\)\)/);
   assert.match(ad, /gravarOmitir\(/);
   assert.match(ad, /recarregarConfig\(\)/);
 });
@@ -264,12 +264,22 @@ test('D9: "Outro código" já presente ativa a etiqueta existente, sem duplicar'
   assert.match(ramo, /return;\s*\}$/);
   assert.doesNotMatch(ramo, /gravarOmitir\(|lista = \[/);
   assert.match(ramo, /porAVista\(existente\.codigo\)/);
+  // Etiqueta travada (ação em curso): limpa o campo e põe o foco nela, sem
+  // chamar o binding de novo (o acionar devolveria false e o texto ficaria).
+  const j = ramo.indexOf('if (entrada.emCurso) {');
+  assert.ok(j >= 0, 'ramo do emCurso');
+  const emCurso = corpo(ramo.slice(j), 'if (entrada.emCurso)');
+  assert.ok(j < ramo.indexOf('await acionar('), 'emCurso depois do acionar');
+  assert.doesNotMatch(emCurso, /acionar\(|gravarOmitir\(|SalvarTipoPadrao|ExcluirTipoPadrao|EsquecerTipo/);
+  assert.match(emCurso, /texto = '';/);
+  assert.match(emCurso, /botaoDe\(existente\.codigo, 'codigo'\)\?\.focus\(\);/);
+  assert.match(emCurso, /return;\s*\}$/);
   assert.match(ramo, /if \(entrada\.ativar\) ok = await acionar\(existente, 'alternar', botaoDe\(existente\.codigo, 'codigo'\), corte\);/);
   assert.match(ramo, /botaoDe\(existente\.codigo, 'codigo'\)\?\.focus\(\);/);
   // Já ativa: não há "omitido"; anuncia só a frase do corte (spec §5.3).
   assert.match(ramo, /if \(corte\) anunciar\(fraseComCorte\('', corte\)\);/);
   // O campo só é limpo depois de gravar; na falha, o texto digitado fica.
-  assert.equal((ramo.match(/texto = ''/g) || []).length, 1);
+  assert.equal((ramo.match(/texto = ''/g) || []).length, 2);
   assert.match(ramo, /if \(ok\) \{\s*texto = '';\s*fraseCorte = corte;\s*\}/);
 });
 
@@ -283,7 +293,8 @@ test('D9 e campo: a frase do corte entra no anúncio do "omitido"', () => {
   assert.match(h, /return true;/);
   assert.match(h, /if \(!r\.ok\) \{[\s\S]*?return false;/);
   const ad = corpo(s, 'async function adicionar(');
-  assert.match(ad, /gravarOmitir\(\[\.\.\.\(config\.omitir_tipos \?\? \[\]\), codigo\], fraseComCorte\(anuncioOmitido\(codigo\), corte\)\)/);
+  // O anúncio usa o código como o Go vai guardá-lo (EXTR, não extr).
+  assert.match(ad, /gravarOmitir\(\[\.\.\.\(config\.omitir_tipos \?\? \[\]\), codigo\], fraseComCorte\(anuncioOmitido\(maiusculasDoGo\(codigo\)\), corte\)\)/);
   // Código novo: o campo só é limpo depois do gravarOmitir que deu certo.
   const i = ad.indexOf('if (!ok) return;');
   assert.ok(i > 0, 'adicionar sem "if (!ok) return;"');
@@ -436,4 +447,17 @@ test('entrada da etiqueta com fade em --dur-fast, zerado com movimento reduzido'
   assert.match(sc, /import \{[^}]*\bDUR_FAST\b[^}]*\bduracaoMovimento\b[^}]*\} from '\.\.\/lib\/aviso\.js';|import \{[^}]*\bduracaoMovimento\b[^}]*\bDUR_FAST\b[^}]*\} from '\.\.\/lib\/aviso\.js';/);
   const moldura = tag(marcacao(etiquetas), 'class="etiqueta"');
   assert.match(moldura, /in:fade=\{\{ duration: duracaoMovimento\(DUR_FAST\) \}\}/);
+});
+
+test('acionar: o resultado vale sobre a etiqueta atual da lista (tipos:catalogo no meio)', () => {
+  const h = corpo(script(etiquetas), 'async function acionar(');
+  assert.match(h, /const ap = aplicarAcao\(lista, et\.codigo, efeito, ehAtivo\(et\.codigo, config\.omitir_tipos\)\);/);
+  // Nada da etiqueta capturada no clique volta à lista.
+  assert.doesNotMatch(h, /r\.etiqueta/);
+  assert.match(h, /lista = ap\.lista;/);
+  assert.match(h, /if \(!ap\.etiqueta\) \{/);
+  assert.match(h, /if \(ap\.foco === 'sumiu'\)/);
+  assert.doesNotMatch(h, /r\.foco/);
+  // O aplicarAcao roda depois do retorno do binding, não antes.
+  assert.ok(h.indexOf('await executarAcao(') < h.indexOf('aplicarAcao('));
 });

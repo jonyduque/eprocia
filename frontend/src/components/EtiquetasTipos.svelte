@@ -14,6 +14,7 @@
   import {
     aVista,
     acrescentarNovos,
+    aplicarAcao,
     criarAberturas,
     criarTrava,
     criarVisibilidade,
@@ -25,6 +26,7 @@
     juntarTipos,
     entradaOutroCodigo,
     fraseComCorte,
+    maiusculasDoGo,
     mesmoCodigo
   } from '../lib/tipos.js';
   import {
@@ -148,23 +150,24 @@
         (botao?.isConnected ? botao : botaoDe(et.codigo, 'codigo'))?.focus();
         return false;
       }
+      // Sobre a etiqueta atual da lista, não a do clique: um tipos:catalogo
+      // pode tê-la mudado enquanto o binding corria (spec §4).
+      const ap = aplicarAcao(lista, et.codigo, efeito, ehAtivo(et.codigo, config.omitir_tipos));
       let alvo = null;
-      if (r.etiqueta) {
-        lista = lista.map((x) => (mesmoCodigo(x.codigo, et.codigo) ? r.etiqueta : x));
-      } else {
+      if (!ap.etiqueta) {
         alvo = focoAoSumir(antes, indice);
-        lista = lista.filter((x) => !mesmoCodigo(x.codigo, et.codigo));
         aVistaAgora = aVistaAgora.filter((c) => !mesmoCodigo(c, et.codigo));
       }
+      lista = ap.lista;
       if (DO_CATALOGO.has(efeito)) confirmarPadrao(r.frase);
       await tick();
-      if (r.foco === 'sumiu') {
+      if (ap.foco === 'sumiu') {
         if (alvo === 'campo') campoEl?.focus();
         else (botaoDe(alvo.codigo, 'codigo') ?? campoEl)?.focus();
-      } else if (r.foco === 'clicado') {
+      } else if (ap.foco === 'clicado') {
         (botao?.isConnected ? botao : botaoDe(et.codigo, 'codigo'))?.focus();
       } else {
-        (botaoDe(et.codigo, r.foco) ?? botaoDe(et.codigo, 'codigo'))?.focus();
+        (botaoDe(et.codigo, ap.foco) ?? botaoDe(et.codigo, 'codigo'))?.focus();
       }
       return true;
     } finally {
@@ -190,7 +193,7 @@
 
   async function adicionar() {
     if (adicionando) return;
-    const entrada = entradaOutroCodigo(texto, lista, config.omitir_tipos);
+    const entrada = entradaOutroCodigo(texto, lista, config.omitir_tipos, (c) => trava.travada(c));
     if (entrada.acao === 'invalido') {
       erroCampo = entrada.motivo;
       fraseCorte = '';
@@ -204,6 +207,13 @@
         const existente = lista.find((et) => mesmoCodigo(et.codigo, codigo));
         porAVista(existente.codigo);
         await tick();
+        // Ação em curso nela: não chama o binding de novo; só limpa o campo e põe o foco.
+        if (entrada.emCurso) {
+          texto = '';
+          fraseCorte = corte;
+          botaoDe(existente.codigo, 'codigo')?.focus();
+          return;
+        }
         let ok = true;
         if (entrada.ativar) ok = await acionar(existente, 'alternar', botaoDe(existente.codigo, 'codigo'), corte);
         else {
@@ -218,7 +228,7 @@
         }
         return;
       }
-      const ok = await gravarOmitir([...(config.omitir_tipos ?? []), codigo], fraseComCorte(anuncioOmitido(codigo), corte));
+      const ok = await gravarOmitir([...(config.omitir_tipos ?? []), codigo], fraseComCorte(anuncioOmitido(maiusculasDoGo(codigo)), corte));
       if (!ok) return;
       await recarregarConfig();
       await tick();

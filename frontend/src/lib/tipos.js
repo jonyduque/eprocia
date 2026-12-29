@@ -47,6 +47,18 @@ export function motivoInvalido(texto) {
   return '';
 }
 
+// Maiúsculas como o strings.ToUpper do Go (config.NormalizarTipos), para
+// anunciar o código como ele vai ser guardado: o caractere cujo toUpperCase
+// vira mais de um (ß vira SS) fica como está, como no Go.
+export function maiusculasDoGo(c) {
+  return [...String(c ?? '')]
+    .map((ch) => {
+      const u = ch.toUpperCase();
+      return [...u].length === 1 ? u : ch;
+    })
+    .join('');
+}
+
 export function mesmoCodigo(a, b) {
   return String(a).toUpperCase() === String(b).toUpperCase();
 }
@@ -135,7 +147,8 @@ export function acrescentarNovos(lista, visao, omitir) {
 
 // Estado da etiqueta depois de uma ação que voltou sem erro (spec §4 e §5.2).
 // foco: 'excluir' (salvar tirou o ícone de salvar), 'salvar' (o excluir mudou
-// de efeito) ou 'sumiu' (etiqueta null).
+// de efeito), 'clicado' (o remover de uma etiqueta que o tipos:catalogo fez
+// vista ou padrão: ela fica, inativa) ou 'sumiu' (etiqueta null).
 export function depoisDaAcao(et, acao, ativo) {
   const soOmitir = { ...et, padrao: false, vezes: 0, visto_em: '' };
   switch (acao) {
@@ -147,10 +160,27 @@ export function depoisDaAcao(et, acao, ativo) {
     case 'esquecer':
       return ativo ? { etiqueta: soOmitir, foco: 'salvar' } : { etiqueta: null, foco: 'sumiu' };
     case 'remover':
+      if (et.padrao || et.vezes > 0) return { etiqueta: et, foco: 'clicado' };
       return { etiqueta: null, foco: 'sumiu' };
     default:
       throw new Error(`ação desconhecida: ${acao}`);
   }
+}
+
+// Aplica o efeito de uma ação que deu certo à etiqueta atual da lista, achada
+// por mesmoCodigo: um tipos:catalogo que chegou enquanto o binding corria
+// pode tê-la mudado depois do clique. efeito: 'alternar' (a etiqueta não
+// muda) ou o de depoisDaAcao; ativo: se o código está em OmitirTipos agora.
+// Devolve { lista, etiqueta, foco }; etiqueta null quando ela sai da lista.
+export function aplicarAcao(lista, codigo, efeito, ativo) {
+  const atual = lista.find((x) => mesmoCodigo(x.codigo, codigo));
+  if (!atual) return { lista, etiqueta: null, foco: 'sumiu' };
+  if (efeito === 'alternar') return { lista, etiqueta: atual, foco: 'clicado' };
+  const d = depoisDaAcao(atual, efeito, ativo);
+  const nova = d.etiqueta
+    ? lista.map((x) => (mesmoCodigo(x.codigo, codigo) ? d.etiqueta : x))
+    : lista.filter((x) => !mesmoCodigo(x.codigo, codigo));
+  return { lista: nova, etiqueta: d.etiqueta, foco: d.foco };
 }
 
 // Para onde vai o foco quando a etiqueta do índice some: o código da seguinte,
@@ -247,14 +277,17 @@ export async function executarAcao(et, acao, deps) {
 // motivo), 'novo' (grava o código, que entra ativo no fim) ou 'existente' (D9:
 // o código já está na lista, por toUpperCase; não duplica, ativa a etiqueta se
 // estiver inativa e põe o foco nela). corte: a frase do corte de dígitos, ou ''.
-export function entradaOutroCodigo(texto, lista, omitir) {
+// travada(codigo): se a etiqueta tem ação em curso; com emCurso, o existente
+// não é ativado de novo (o componente só limpa o campo e põe o foco nela).
+export function entradaOutroCodigo(texto, lista, omitir, travada = () => false) {
   const motivo = motivoInvalido(texto);
   if (motivo) return { acao: 'invalido', motivo };
   const codigo = normalizarCodigo(texto);
   const corte = cortouDigitos(texto) ? textoCodigoCortado(String(texto).trim(), codigo) : '';
   const existente = (lista || []).find((et) => mesmoCodigo(et.codigo, codigo));
   if (!existente) return { acao: 'novo', codigo, corte };
-  return { acao: 'existente', codigo: existente.codigo, ativar: !ehAtivo(existente.codigo, omitir), corte };
+  const emCurso = !!travada(existente.codigo);
+  return { acao: 'existente', codigo: existente.codigo, ativar: !emCurso && !ehAtivo(existente.codigo, omitir), emCurso, corte };
 }
 
 // Anúncio com a frase do corte de dígitos junto (spec §5.3); sem anúncio (a

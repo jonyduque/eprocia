@@ -29,6 +29,8 @@ import {
   entradaOutroCodigo,
   fraseComCorte,
   criarAberturas,
+  aplicarAcao,
+  maiusculasDoGo,
 } from './src/lib/tipos.js';
 import {
   TIPOS,
@@ -344,7 +346,7 @@ test('executarAcao: na falha, estado de antes e foco no clicado', async () => {
   await assert.doesNotReject(p);
   r = await p;
   assert.equal(r.erro, 'Não foi possível esquecer o tipo.');
-  assert.deepEqual(r.etiqueta, visto);
+  assert.strictEqual(r.etiqueta, visto);
   assert.equal(r.foco, 'clicado');
 
   b = bindingsFalsos({ gravarOk: false });
@@ -438,10 +440,14 @@ test('entradaOutroCodigo: inválido, novo e já presente (D9)', () => {
   });
   assert.deepEqual(entradaOutroCodigo('DECL', lista, omitir), { acao: 'novo', codigo: 'DECL', corte: '' });
   // Já presente por toUpperCase: não duplica; inativa é ativada, ativa só recebe o foco.
-  assert.deepEqual(entradaOutroCodigo('comp', lista, omitir), { acao: 'existente', codigo: 'COMP', ativar: true, corte: '' });
+  assert.deepEqual(entradaOutroCodigo('comp', lista, omitir), { acao: 'existente', codigo: 'COMP', ativar: true, emCurso: false, corte: '' });
   assert.deepEqual(entradaOutroCodigo('extr2', lista, omitir), {
-    acao: 'existente', codigo: 'EXTR', ativar: false, corte: textoCodigoCortado('extr2', 'extr'),
+    acao: 'existente', codigo: 'EXTR', ativar: false, emCurso: false, corte: textoCodigoCortado('extr2', 'extr'),
   });
+  // Etiqueta travada (ação em curso): não ativa de novo; o componente só limpa o campo e põe o foco.
+  const travada = (c) => mesmoCodigo(c, 'COMP');
+  assert.deepEqual(entradaOutroCodigo('comp', lista, omitir, travada), { acao: 'existente', codigo: 'COMP', ativar: false, emCurso: true, corte: '' });
+  assert.deepEqual(entradaOutroCodigo('extr', lista, omitir, travada), { acao: 'existente', codigo: 'EXTR', ativar: false, emCurso: false, corte: '' });
 });
 
 test('fraseComCorte: a frase do corte vai junto do anúncio, ou sozinha (spec §5.3)', () => {
@@ -461,4 +467,51 @@ test('criarAberturas: só a abertura mais nova vale', () => {
   assert.equal(ab.vale(a), false, 'a antiga, que volta depois da nova, é descartada');
   assert.equal(ab.vale(b), true);
   assert.equal(criarAberturas().vale(a), false, 'contadores independentes');
+});
+
+test('depoisDaAcao: remover de etiqueta que virou vista ou padrão a mantém inativa (spec §4)', () => {
+  for (const atual of [et('ZZZ', false, 1, '2026-12-29'), et('ZZZ', true)]) {
+    const r = depoisDaAcao(atual, 'remover', false);
+    assert.strictEqual(r.etiqueta, atual);
+    assert.equal(r.foco, 'clicado');
+  }
+});
+
+test('aplicarAcao: o resultado vale sobre a etiqueta atual da lista, não a do clique', () => {
+  // O "Remover" de ZZZ (só OmitirTipos) voltou depois de um tipos:catalogo que o
+  // fez visto: a etiqueta fica, inativa, com os dados novos.
+  const vista = et('ZZZ', false, 1, '2026-12-29');
+  let r = aplicarAcao([et('COMP', true), vista], 'zzz', 'remover', false);
+  assert.deepEqual(r.lista.map((x) => x.codigo), ['COMP', 'ZZZ']);
+  assert.strictEqual(r.etiqueta, vista);
+  assert.equal(tipoEtiqueta(r.etiqueta), 'visto');
+  assert.equal(r.foco, 'clicado');
+  // Sem mudança no meio: some, como antes.
+  r = aplicarAcao([et('COMP', true), et('ZZZ', false)], 'ZZZ', 'remover', false);
+  assert.deepEqual(r.lista.map((x) => x.codigo), ['COMP']);
+  assert.equal(r.etiqueta, null);
+  assert.equal(r.foco, 'sumiu');
+  // Salvar: guarda as vezes que o evento trouxe.
+  r = aplicarAcao([et('INIC', false, 5, '2026-12-29')], 'INIC', 'salvar', false);
+  assert.deepEqual(r.etiqueta, et('INIC', true, 5, '2026-12-29'));
+  assert.equal(r.foco, 'excluir');
+  // Excluir da lista padrão de um nunca visto que o evento fez visto: fica como visto.
+  r = aplicarAcao([et('COMP', true, 2, '2026-12-29')], 'COMP', 'excluir-padrao', false);
+  assert.equal(tipoEtiqueta(r.etiqueta), 'visto');
+  assert.equal(r.etiqueta.vezes, 2);
+  // Alternar não muda a etiqueta: a da lista fica como está.
+  const atual = et('PET', true, 3, '2026-12-29');
+  const lista = [atual];
+  r = aplicarAcao(lista, 'PET', 'alternar', true);
+  assert.strictEqual(r.lista, lista);
+  assert.strictEqual(r.etiqueta, atual);
+  assert.equal(r.foco, 'clicado');
+});
+
+test('maiusculasDoGo: maiúsculas como o strings.ToUpper do Go (anúncio do Adicionar)', () => {
+  assert.equal(maiusculasDoGo('extr'), 'EXTR');
+  assert.equal(maiusculasDoGo('Petição'), 'PETIÇÃO');
+  // O toUpperCase faz ß virar SS; o Go guarda ß.
+  assert.equal(maiusculasDoGo('straße'), 'STRAßE');
+  assert.equal(anuncioOmitido(maiusculasDoGo('extr')), anuncioOmitido('EXTR'));
 });
